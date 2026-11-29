@@ -3,10 +3,7 @@ import { useNavigate, Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import '../styles/auth-card.css'
 import BusinessTypePicker from '../components/BusinessTypePicker'
-<<<<<<< HEAD
-=======
 import { savePendingBusiness } from '../lib/pendingBusiness'
->>>>>>> f61ec8e (new feature)
 
 const STEPS = ['Your business', 'Your account', 'Done']
 

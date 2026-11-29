@@ -2,30 +2,10 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import { getProfile } from '../lib/businessTypes'
-<<<<<<< HEAD
-=======
 import { normalizePhone } from '../lib/whatsapp'
->>>>>>> f61ec8e (new feature)
 import Spinner from '../components/Spinner'
+import { recordDebtPayment } from '../lib/debtPayments'
 
-// Money collected from a customer paying down credit/installments is cash
-// in hand, same as a cash sale — so it flows back into the capital balance
-// (logged as 'debt_payment' so the Spending tab can show it distinctly
-// from cash sales and top-ups).
-async function creditCapitalBalance(business, setBusiness, amount, note, staffId) {
-  if (!business || !amount || amount <= 0) return
-  const { data: biz } = await supabase.from('businesses').select('capital_balance').eq('id', business.id).single()
-  const newBalance = Number(biz?.capital_balance || 0) + Number(amount)
-  await supabase.from('businesses').update({ capital_balance: newBalance }).eq('id', business.id)
-  await supabase.from('capital_transactions').insert({
-    business_id: business.id,
-    type: 'debt_payment',
-    amount: Number(amount),
-    note,
-    staff_user_id: staffId || null,
-  })
-  setBusiness((prev) => (prev ? { ...prev, capital_balance: newBalance } : prev))
-}
 import { canAccess } from '../lib/permissions'
 
 function buildReminderMessage(customer, business) {
@@ -375,7 +355,7 @@ function CustomerDetail({ business, activeStaff, customer, onClose, onChanged })
     setTransactions(txns || [])
     setPlans(plansData || [])
     const newBalance = (txns || []).reduce(
-      (sum, t) => sum + (t.type === 'credit_sale' ? Number(t.amount) : -Number(t.amount)),
+      (sum, t) => sum + (t.type === 'credit_sale' ? Number(t.amount) : t.type === 'payment' ? -Number(t.amount) : 0),
       0
     )
     setBalance(newBalance)
@@ -433,12 +413,12 @@ function CustomerDetail({ business, activeStaff, customer, onClose, onChanged })
         supabase.from('installment_plans').update({
           amount_paid: newPaid, next_due_date: newNextDue, is_complete: isComplete,
         }).eq('id', plan.id),
-        supabase.from('debt_transactions').insert({
-          business_id: business.id, customer_id: customer.customer_id,
-          type: 'payment', amount: amt, note: `Installment payment (${plan.frequency})`,
-        }),
       ])
-      await creditCapitalBalance(business, setBusiness, amt, `Installment payment — ${customer.name}`, activeStaff?.id)
+      // Ledger row + capital: only the cost part returns to capital.
+      await recordDebtPayment({
+        business, setBusiness, customerId: customer.customer_id, customerName: customer.name,
+        amount: amt, note: `Installment payment (${plan.frequency})`, staffId: activeStaff?.id,
+      })
       setPlanPayAmount(''); setPayingPlanId(null)
       load(); onChanged()
     } catch (err) {
@@ -454,16 +434,10 @@ function CustomerDetail({ business, activeStaff, customer, onClose, onChanged })
     setBusy(true)
     setError('')
     try {
-      const { error: err } = await supabase.from('debt_transactions').insert({
-        business_id: business.id,
-        customer_id: customer.customer_id,
-        type: 'payment',
-        amount: Number(paymentAmount),
-        note: paymentNote || null,
-        staff_user_id: activeStaff?.id || null,
+      await recordDebtPayment({
+        business, setBusiness, customerId: customer.customer_id, customerName: customer.name,
+        amount: Number(paymentAmount), note: paymentNote || null, staffId: activeStaff?.id,
       })
-      if (err) throw err
-      await creditCapitalBalance(business, setBusiness, Number(paymentAmount), `Payment from ${customer.name}${paymentNote ? ` — ${paymentNote}` : ''}`, activeStaff?.id)
       setPaymentAmount('')
       setPaymentNote('')
       await load()
@@ -796,13 +770,13 @@ function CustomerDetail({ business, activeStaff, customer, onClose, onChanged })
             {transactions.map((t) => (
               <div key={t.id} className="flex items-center justify-between px-3 py-2 text-sm">
                 <div>
-                  <div>{t.type === 'credit_sale' ? 'Credit given' : 'Payment received'}</div>
+                  <div>{t.type === 'credit_sale' ? 'Credit given' : t.type === 'refund_payout' ? 'Cash refunded' : 'Payment received'}</div>
                   <div className="text-xs text-muted">
                     {new Date(t.created_at).toLocaleDateString()} {t.note ? `· ${t.note}` : ''}
                   </div>
                 </div>
-                <span className={`font-mono ${t.type === 'credit_sale' ? 'text-brick' : 'text-brand-dark'}`}>
-                  {t.type === 'credit_sale' ? '+' : '−'}{Number(t.amount).toLocaleString()}
+                <span className={`font-mono ${t.type === 'credit_sale' ? 'text-brick' : t.type === 'refund_payout' ? 'text-muted' : 'text-brand-dark'}`}>
+                  {t.type === 'credit_sale' ? '+' : t.type === 'refund_payout' ? '' : '−'}{Number(t.amount).toLocaleString()}
                 </span>
               </div>
             ))}

@@ -7,6 +7,10 @@ import {
   summarizeServiceTickets,
   calcNetProfit,
   sumOwedBalance,
+  allocateDebtPayment,
+  summarizeCollections,
+  sumCashSalesRevenue,
+  sumCashSalesProfit,
 } from './money'
 
 describe('calcCommission', () => {
@@ -123,5 +127,54 @@ describe('sumOwedBalance', () => {
 
   it('returns 0 for an empty list', () => {
     expect(sumOwedBalance([])).toBe(0)
+  })
+})
+
+describe('allocateDebtPayment', () => {
+  it('splits a payment into cost and profit using the sale cost ratio', () => {
+    // sale of 10,000 that cost 6,000 → 60% cost
+    const rows = allocateDebtPayment(5000, [{ sale_id: 's1', remaining: 10000, costRatio: 0.6 }])
+    expect(rows).toEqual([{ sale_id: 's1', amount: 5000, cost_portion: 3000, profit_portion: 2000 }])
+  })
+
+  it('cost + profit always equals the amount paid', () => {
+    const rows = allocateDebtPayment(3333, [{ sale_id: 's1', remaining: 10000, costRatio: 0.6 }])
+    expect(rows[0].cost_portion + rows[0].profit_portion).toBe(3333)
+  })
+
+  it('pays the oldest sale first and carries over to the next', () => {
+    const rows = allocateDebtPayment(12000, [
+      { sale_id: 'old', remaining: 10000, costRatio: 0.5 },
+      { sale_id: 'new', remaining: 8000, costRatio: 0.75 },
+    ])
+    expect(rows).toEqual([
+      { sale_id: 'old', amount: 10000, cost_portion: 5000, profit_portion: 5000 },
+      { sale_id: 'new', amount: 2000, cost_portion: 1500, profit_portion: 500 },
+    ])
+  })
+
+  it('treats leftover (opening balance / overpayment) as pure principal', () => {
+    const rows = allocateDebtPayment(7000, [{ sale_id: 's1', remaining: 5000, costRatio: 0.6 }])
+    expect(rows[1]).toEqual({ sale_id: null, amount: 2000, cost_portion: 2000, profit_portion: 0 })
+  })
+})
+
+describe('credit-sale accounting', () => {
+  const items = [{ quantity: 1, unit_price: 10000, unit_cost: 6000 }]
+  it('ignores credit sales until they are paid', () => {
+    const sales = [
+      { total_amount: 10000, is_credit: false, sale_items: items },
+      { total_amount: 10000, is_credit: true, sale_items: items },
+    ]
+    expect(sumCashSalesRevenue(sales)).toBe(10000)
+    expect(sumCashSalesProfit(sales)).toBe(4000)
+  })
+
+  it('sums collections and skips refund reversals (0/0)', () => {
+    const r = summarizeCollections([
+      { amount: 5000, cost_portion: 3000, profit_portion: 2000 },
+      { amount: 10000, cost_portion: 0, profit_portion: 0 },
+    ])
+    expect(r).toEqual({ collected: 5000, cost: 3000, profit: 2000 })
   })
 })

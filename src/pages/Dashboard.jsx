@@ -4,11 +4,9 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import Spinner from '../components/Spinner'
 import BirthdayCountdown from '../components/BirthdayCountdown'
-import { calcSaleProfit, calcNetProfit, sumOwedBalance, summarizeServiceTickets, calcBalanceDue } from '../lib/money'
-<<<<<<< HEAD
-=======
+import { calcNetProfit, sumOwedBalance, summarizeServiceTickets, calcBalanceDue, sumCashSalesRevenue, sumCashSalesProfit, summarizeCollections } from '../lib/money'
+import { fetchCollections } from '../lib/debtPayments'
 import WhatsAppReportButton from '../components/WhatsAppReportButton'
->>>>>>> f61ec8e (new feature)
 import { getProfile, servicesEnabled, getServicesProfile, expiryStatus, daysUntil } from '../lib/businessTypes'
 
 const ROUTE_LABELS = {
@@ -53,7 +51,7 @@ export default function Dashboard() {
     startOfMonth.setDate(1)
     startOfMonth.setHours(0, 0, 0, 0)
 
-    const [{ data: stockData }, { data: recentData }, { data: salesData }, { data: servicesToday }, { data: debtorsData }] = await Promise.all([
+    const [{ data: stockData }, { data: recentData }, { data: salesData }, { data: servicesToday }, { data: debtorsData }, collectionsToday] = await Promise.all([
       supabase.from('product_stock').select('*').eq('business_id', business.id),
       supabase
         .from('stock_movements')
@@ -63,7 +61,7 @@ export default function Dashboard() {
         .limit(8),
       supabase
         .from('sales')
-        .select('total_amount, is_refunded, meta')
+        .select('total_amount, is_refunded, is_credit, meta')
         .eq('business_id', business.id)
         .gte('created_at', startOfToday.toISOString()),
       supabase
@@ -73,6 +71,7 @@ export default function Dashboard() {
         .eq('status', 'completed')
         .gte('created_at', startOfToday.toISOString()),
       supabase.from('debtor_summary').select('balance').eq('business_id', business.id),
+      fetchCollections(business.id, startOfToday.toISOString()),
     ])
     setStock(stockData || [])
     setRecent(recentData || [])
@@ -80,7 +79,9 @@ export default function Dashboard() {
     // The Sales page already treats refunded sales as inactive; keep the dashboard
     // using the same rule so both views stay consistent.
     const activeSalesToday = (salesData || []).filter((s) => !s.is_refunded)
-    const salesTotal = activeSalesToday.reduce((sum, s) => sum + Number(s.total_amount), 0)
+    // Credit/installment sales are not money in hand yet: today's total is
+    // cash sales + whatever customers actually paid today.
+    const salesTotal = sumCashSalesRevenue(activeSalesToday) + summarizeCollections(collectionsToday).collected
     const servicesTotal = (servicesToday || []).reduce((sum, s) => sum + Number(s.amount), 0)
     setTodaySales({
       total: salesTotal + servicesTotal,
@@ -90,10 +91,10 @@ export default function Dashboard() {
     await loadExtras(stockData || [], activeSalesToday, servicesToday || [])
 
     if (activeStaff?.role === 'owner') {
-      const [{ data: monthSales }, { data: monthExpenses }, { data: monthServices }] = await Promise.all([
+      const [{ data: monthSales }, { data: monthExpenses }, { data: monthServices }, monthCollections] = await Promise.all([
         supabase
           .from('sales')
-          .select('is_refunded, sale_items(quantity, unit_price, unit_cost)')
+          .select('is_refunded, is_credit, sale_items(quantity, unit_price, unit_cost)')
           .eq('business_id', business.id)
           .gte('created_at', startOfMonth.toISOString()),
         supabase
@@ -107,10 +108,10 @@ export default function Dashboard() {
           .eq('business_id', business.id)
           .eq('status', 'completed')
           .gte('created_at', startOfMonth.toISOString()),
+        fetchCollections(business.id, startOfMonth.toISOString()),
       ])
-      const grossProfit = (monthSales || [])
-        .filter((s) => !s.is_refunded)
-        .reduce((sum, s) => sum + calcSaleProfit(s.sale_items), 0)
+      // Profit on credit sales is earned as customers pay, not at sale time.
+      const grossProfit = sumCashSalesProfit(monthSales) + summarizeCollections(monthCollections).profit
       const servicesProfit = summarizeServiceTickets(monthServices).profit
       const expensesTotal = (monthExpenses || []).reduce((sum, e) => sum + Number(e.amount), 0)
       setNetProfit(calcNetProfit({ grossProfit: grossProfit + servicesProfit, totalExpenses: expensesTotal }))

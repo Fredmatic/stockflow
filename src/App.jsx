@@ -10,24 +10,6 @@ const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 import TrialExpiredScreen, { daysLeft } from './pages/TrialExpired'
 const StaffPicker = lazy(() => import('./pages/StaffPicker'))
 import Layout from './components/Layout'
-<<<<<<< HEAD
-import Dashboard from './pages/Dashboard'
-import Products from './pages/Products'
-import StockIn from './pages/StockIn'
-import Sell from './pages/Sell'
-import Sales from './pages/Sales'
-import Customers from './pages/Customers'
-import Services from './pages/Services'
-import Lenders from './pages/Lenders'
-import Staff from './pages/Staff'
-import Expenses from './pages/Expenses'
-import Spending from './pages/Spending'
-import Reports from './pages/Reports'
-import Reminders from './pages/Reminders'
-import BusinessInfo from './pages/BusinessInfo'
-import Businesses from './pages/Businesses'
-import StockCount from './pages/StockCount'
-=======
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Products = lazy(() => import('./pages/Products'))
 const StockIn = lazy(() => import('./pages/StockIn'))
@@ -44,7 +26,6 @@ const Reminders = lazy(() => import('./pages/Reminders'))
 const BusinessInfo = lazy(() => import('./pages/BusinessInfo'))
 const Businesses = lazy(() => import('./pages/Businesses'))
 const StockCount = lazy(() => import('./pages/StockCount'))
->>>>>>> f61ec8e (new feature)
 import SplashScreen from './components/SplashScreen'
 
 const PUBLIC_PATHS = ['/', '/login', '/signup', '/reset-password']

@@ -4,6 +4,8 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import Spinner from '../components/Spinner'
 import { getProfile } from '../lib/businessTypes'
+import { fetchCollections, refundCreditSale } from '../lib/debtPayments'
+import { summarizeCollections, sumCashSalesRevenue, sumCashSalesProfit } from '../lib/money'
 function exportToCSV(sales, businessName) {
   const rows = [['Date', 'Time', 'Staff', 'Customer', 'Type', 'Items', 'Total (UGX)', 'Cost (UGX)', 'Profit (UGX)', 'Refunded']]
   sales.forEach(sale => {
@@ -71,7 +73,7 @@ function itemName(item) {
 }
 
 export default function Sales() {
-  const { business, activeStaff } = useAuth()
+  const { business, activeStaff, setBusiness } = useAuth()
   const profile = getProfile(business)
   const metaLabels = Object.fromEntries(
     profile.sale.fields.map((f) => [f.key, f.label.replace(/ \(optional\)$/, '')])
@@ -79,6 +81,7 @@ export default function Sales() {
   const [range, setRange] = useState('today')
   const [sales, setSales] = useState([])
   const [expensesTotal, setExpensesTotal] = useState(0)
+  const [collections, setCollections] = useState([])
   const [loading, setLoading] = useState(true)
   const [expanded, setExpanded] = useState(null)
 
@@ -95,7 +98,7 @@ export default function Sales() {
     setLoading(true)
     let query = supabase
       .from('sales')
-      .select('*, staff_users!sales_staff_user_id_fkey(name), customers(name), sale_items(id, quantity, unit_price, unit_cost, product_id, variant_id, products(name), product_variants(name))')
+      .select('*, staff_users!sales_staff_user_id_fkey(name), customers(name), debt_transactions(type, amount, cost_portion, profit_portion), sale_items(id, quantity, unit_price, unit_cost, product_id, variant_id, products(name), product_variants(name))')
       .eq('business_id', business.id)
       .order('created_at', { ascending: false })
 
@@ -110,6 +113,9 @@ export default function Sales() {
       setSales(data || [])
     }
 
+    // Money customers paid in this range against credit / installments.
+    setCollections(await fetchCollections(business.id, from ? from.toISOString() : '1970-01-01T00:00:00Z'))
+
     if (canSeeNetProfit) {
       let expQuery = supabase.from('expenses').select('amount').eq('business_id', business.id)
       if (from) expQuery = expQuery.gte('created_at', from.toISOString())
@@ -122,27 +128,26 @@ export default function Sales() {
 
   const summary = useMemo(() => {
     const activeSales = sales.filter((s) => !s.is_refunded)
-    const totalRevenue = activeSales.reduce((sum, s) => sum + Number(s.total_amount), 0)
+    // Cash basis: a credit/installment sale only counts as revenue/profit
+    // once the customer pays. Until then it is shown as "on credit".
+    const collected = summarizeCollections(collections)
+    const totalRevenue = sumCashSalesRevenue(activeSales) + collected.collected
     const totalItems = activeSales.reduce(
       (sum, s) => sum + (s.sale_items || []).reduce((isum, i) => isum + i.quantity, 0),
       0
     )
-    const totalProfit = activeSales.reduce(
-      (sum, s) =>
-        sum +
-        (s.sale_items || []).reduce(
-          (isum, i) => isum + i.quantity * (Number(i.unit_price) - Number(i.unit_cost || 0)),
-          0
-        ),
-      0
-    )
+    const totalProfit = sumCashSalesProfit(activeSales) + collected.profit
+    const creditGiven = activeSales.filter((s) => s.is_credit).reduce((sum, s) => sum + Number(s.total_amount), 0)
     const refundCount = sales.filter((s) => s.is_refunded).length
-    return { totalRevenue, totalItems, totalProfit, count: activeSales.length, refundCount }
-  }, [sales])
+    return { totalRevenue, totalItems, totalProfit, creditGiven, collected: collected.collected, count: activeSales.length, refundCount }
+  }, [sales, collections])
 
   const productBreakdown = useMemo(() => {
     const byProduct = {}
     for (const s of sales) {
+      if (s.is_refunded) continue
+      // Credit sales count only for the share the customer has paid so far.
+      const f = paidFraction(s)
       for (const item of s.sale_items || []) {
         const name = itemName(item)
         const key = item.variant_id || item.product_id || name
@@ -150,8 +155,8 @@ export default function Sales() {
           byProduct[key] = { name, units: 0, revenue: 0, profit: 0 }
         }
         byProduct[key].units += item.quantity
-        byProduct[key].revenue += item.quantity * Number(item.unit_price)
-        byProduct[key].profit += item.quantity * (Number(item.unit_price) - Number(item.unit_cost || 0))
+        byProduct[key].revenue += f * item.quantity * Number(item.unit_price)
+        byProduct[key].profit += f * item.quantity * (Number(item.unit_price) - Number(item.unit_cost || 0))
       }
     }
     return Object.values(byProduct).sort((a, b) => b.revenue - a.revenue)
@@ -167,12 +172,24 @@ export default function Sales() {
         byStaff[key] = { name, salesCount: 0, revenue: 0, profit: 0, itemsSold: 0 }
       }
       byStaff[key].salesCount += 1
-      byStaff[key].revenue += Number(s.total_amount)
-      byStaff[key].profit += saleProfit(s)
+      byStaff[key].revenue += paidFraction(s) * Number(s.total_amount)
+      byStaff[key].profit += paidFraction(s) * saleProfit(s)
       byStaff[key].itemsSold += (s.sale_items || []).reduce((sum, i) => sum + i.quantity, 0)
     }
     return Object.values(byStaff).sort((a, b) => b.revenue - a.revenue)
   }, [sales])
+
+  // Share of a sale that is money in hand: 1 for cash sales; for credit /
+  // installment sales, how much of the total the customer has paid so far.
+  function paidFraction(s) {
+    if (!s.is_credit) return 1
+    const total = Number(s.total_amount)
+    if (!total) return 0
+    const paid = (s.debt_transactions || [])
+      .filter((t) => t.type === 'payment')
+      .reduce((n, t) => n + Number(t.amount), 0)
+    return Math.min(1, paid / total)
+  }
 
   function saleProfit(s) {
     return (s.sale_items || []).reduce(
@@ -182,7 +199,13 @@ export default function Sales() {
   }
 
   async function refundSale(sale) {
-    if (!confirm(`Refund this sale of UGX ${Number(sale.total_amount).toLocaleString()}? Stock will be added back.`)) return
+    const alreadyPaid = sale.is_credit
+      ? (sale.debt_transactions || []).filter((t) => t.type === 'payment').reduce((n, t) => n + Number(t.amount), 0)
+      : 0
+    const paidNote = alreadyPaid > 0
+      ? `\n\nThe customer already paid UGX ${alreadyPaid.toLocaleString()} of this. That money will be recorded as handed back to them.`
+      : ''
+    if (!confirm(`Refund this sale of UGX ${Number(sale.total_amount).toLocaleString()}? Stock will be added back.${paidNote}`)) return
     const note = window.prompt('Reason for refund (optional):') ?? ''
     try {
       // 1. Mark sale as refunded
@@ -210,15 +233,10 @@ export default function Sales() {
         })
       }
 
-      // 3. If credit sale — reverse the debt transaction
+      // 3. If credit sale — cancel what is still owed, and hand back whatever
+      //    the customer already paid (reverses profit + capital share).
       if (sale.is_credit && sale.customer_id) {
-        await supabase.from('debt_transactions').insert({
-          business_id: business.id,
-          customer_id: sale.customer_id,
-          type: 'payment',
-          amount: Number(sale.total_amount),
-          note: `Refund · ${note || 'sale reversed'}`,
-        })
+        await refundCreditSale({ business, setBusiness, sale, note, staffId: activeStaff?.id })
       }
 
       await load()
@@ -262,11 +280,18 @@ export default function Sales() {
       ) : (
         <>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <SummaryCard label="Revenue" value={`UGX ${summary.totalRevenue.toLocaleString()}`} />
+            <SummaryCard label="Money received" value={`UGX ${summary.totalRevenue.toLocaleString()}`} />
             <SummaryCard label="Profit" value={`UGX ${summary.totalProfit.toLocaleString()}`} highlight />
             <SummaryCard label="Sales" value={summary.count} />
             <SummaryCard label="Items sold" value={summary.totalItems} />
           </div>
+
+          {summary.creditGiven > 0 && (
+            <div className="card p-3 text-xs text-muted">
+              UGX {summary.creditGiven.toLocaleString()} sold on credit/installments in this range is not counted above until customers pay
+              {summary.collected > 0 ? ` (UGX ${summary.collected.toLocaleString()} collected from customers is included)` : ''}.
+            </div>
+          )}
 
           {canSeeNetProfit && (
             <div className="card p-4">
@@ -286,7 +311,7 @@ export default function Sales() {
           )}
 
           {canSeeNetProfit && staffBreakdown.length > 0 && (
-            <Section title="Sales by staff" subtitle="Who sold what in this range">
+            <Section title="Sales by staff" subtitle="Money received per staff member (credit sales count as they are paid)">
               <div className="card divide-y divide-line">
                 {staffBreakdown.map((st) => (
                   <div key={st.name} className="px-4 py-3 flex items-center justify-between">
@@ -337,7 +362,7 @@ export default function Sales() {
                             {s.staff_users?.name || 'Unknown staff'} · {itemCount} item{itemCount === 1 ? '' : 's'}
                             {s.is_credit && (
                               <span className="ml-2 text-brick bg-brick-light rounded-full px-2 py-0.5">
-                                Credit{s.customers?.name ? ` · ${s.customers.name}` : ''}
+                                Credit{s.customers?.name ? ` · ${s.customers.name}` : ''} · paid UGX {Math.round(paidFraction(s) * Number(s.total_amount)).toLocaleString()} of {Number(s.total_amount).toLocaleString()}
                               </span>
                             )}
                             {s.is_refunded && (
@@ -434,7 +459,7 @@ function ProductBreakdown({ products }) {
   const maxRevenue = shown[0]?.revenue || 1
 
   return (
-    <Section title="Top products" subtitle="Ranked by revenue in this range">
+    <Section title="Top products" subtitle="Ranked by money received in this range (credit sales count as they are paid)">
       <div className="flex gap-2 mb-3">
         <button
           onClick={() => setView('best')}

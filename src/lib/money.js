@@ -85,3 +85,79 @@ export function calcUnitPrice({ basePrice, bulkMinQty, bulkPrice, quantity }) {
   if (min > 0 && bulk > 0 && Number(quantity) >= min) return bulk
   return Number(basePrice) || 0
 }
+
+// ── Credit / installment accounting ─────────────────────────────────────
+// A credit or installment sale is NOT money in the till yet. Revenue and
+// profit are recognised when the customer actually pays (cash basis), and
+// each payment is split into the cost part (returns to capital) and the
+// profit part (earnings). Cash sales are unchanged.
+
+/** Total cost of goods on a sale: Σ quantity × unit_cost. */
+export function calcSaleCost(saleItems) {
+  return (saleItems || []).reduce(
+    (sum, i) => sum + (Number(i.quantity) || 0) * (Number(i.unit_cost) || 0),
+    0
+  )
+}
+
+/**
+ * Splits one customer payment across their open credit entries, oldest
+ * first. `openCredits` is [{ sale_id, remaining, costRatio }] where
+ * costRatio is cost ÷ sale total (0–1). Anything left over after every
+ * open entry is covered (e.g. an opening balance with no known cost) is
+ * returned as one row with sale_id null, treated as pure principal.
+ * Returns rows of { sale_id, amount, cost_portion, profit_portion }.
+ */
+export function allocateDebtPayment(amount, openCredits) {
+  let left = Number(amount) || 0
+  const rows = []
+  for (const c of openCredits || []) {
+    if (left <= 0) break
+    const remaining = Number(c.remaining) || 0
+    if (remaining <= 0) continue
+    const slice = Math.min(left, remaining)
+    const ratio = Math.min(1, Math.max(0, Number(c.costRatio) || 0))
+    const cost = Math.round(slice * ratio)
+    rows.push({ sale_id: c.sale_id || null, amount: slice, cost_portion: cost, profit_portion: slice - cost })
+    left -= slice
+  }
+  if (left > 0) rows.push({ sale_id: null, amount: left, cost_portion: left, profit_portion: 0 })
+  return rows
+}
+
+/** True when a sale put cash in hand at the time it was made. */
+export function isCashSale(sale) {
+  return !sale?.is_credit
+}
+
+/** Revenue actually received from sales: cash sales only (refunds excluded). */
+export function sumCashSalesRevenue(sales) {
+  return (sales || [])
+    .filter((s) => !s.is_refunded && isCashSale(s))
+    .reduce((sum, s) => sum + (Number(s.total_amount) || 0), 0)
+}
+
+/** Profit on cash sales only — credit sales add profit as they are paid. */
+export function sumCashSalesProfit(sales) {
+  return (sales || [])
+    .filter((s) => !s.is_refunded && isCashSale(s))
+    .reduce((sum, s) => sum + calcSaleProfit(s.sale_items), 0)
+}
+
+/**
+ * Totals for debt payments received in a period. Uses cost+profit (not
+ * `amount`) so refund reversals, which carry 0/0, never count as cash.
+ */
+export function summarizeCollections(payments) {
+  return (payments || []).reduce(
+    (acc, p) => {
+      const cost = Number(p.cost_portion) || 0
+      const profit = Number(p.profit_portion) || 0
+      acc.cost += cost
+      acc.profit += profit
+      acc.collected += cost + profit
+      return acc
+    },
+    { collected: 0, cost: 0, profit: 0 }
+  )
+}

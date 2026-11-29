@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import { getProfile, servicesEnabled, getServicesProfile, expiryStatus } from './businessTypes'
-import { calcSaleProfit, summarizeServiceTickets, calcNetProfit, sumOwedBalance } from './money'
+import { summarizeServiceTickets, calcNetProfit, sumOwedBalance, sumCashSalesRevenue, sumCashSalesProfit, summarizeCollections } from './money'
+import { fetchCollections } from './debtPayments'
 
 // Gathers today's numbers for one business, ready for buildDailyReport().
 // `includeProfit` must only be true for the owner — cashiers never see profit.
@@ -11,19 +12,19 @@ export async function fetchDailyReportData(business, { includeProfit = false } =
   start.setHours(0, 0, 0, 0)
   const since = start.toISOString()
 
-  const [sales, services, expenses, stock, debtors, open, products] = await Promise.all([
+  const [sales, services, expenses, stock, debtors, open, products, collections] = await Promise.all([
     supabase
       .from('sales')
-      .select('total_amount, is_refunded, sale_items(quantity, unit_price, unit_cost, products(name))')
+      .select('total_amount, is_refunded, is_credit, sale_items(quantity, unit_price, unit_cost, products(name))')
       .eq('business_id', business.id)
       .gte('created_at', since),
     servicesOn
       ? supabase
-          .from('service_tickets')
-          .select('amount, commission_amount, supply_cost, tip_amount')
-          .eq('business_id', business.id)
-          .eq('status', 'completed')
-          .gte('created_at', since)
+        .from('service_tickets')
+        .select('amount, commission_amount, supply_cost, tip_amount')
+        .eq('business_id', business.id)
+        .eq('status', 'completed')
+        .gte('created_at', since)
       : Promise.resolve({ data: [] }),
     supabase.from('expenses').select('amount').eq('business_id', business.id).gte('created_at', since),
     supabase.from('product_stock').select('product_id, status, quantity_on_hand').eq('business_id', business.id),
@@ -34,10 +35,13 @@ export async function fetchDailyReportData(business, { includeProfit = false } =
     profile.products.expiry
       ? supabase.from('products').select('id, attributes').eq('business_id', business.id).eq('is_active', true)
       : Promise.resolve({ data: [] }),
+    fetchCollections(business.id, since),
   ])
 
   const activeSales = (sales.data || []).filter((s) => !s.is_refunded)
-  const salesTotal = activeSales.reduce((n, s) => n + Number(s.total_amount), 0)
+  const collected = summarizeCollections(collections)
+  // Cash sales + money customers actually paid today (credit isn't cash yet).
+  const salesTotal = sumCashSalesRevenue(activeSales) + collected.collected
   const serviceSummary = summarizeServiceTickets(services.data || [])
   const tips = (services.data || []).reduce((n, t) => n + (Number(t.tip_amount) || 0), 0)
   const expensesTotal = (expenses.data || []).reduce((n, e) => n + Number(e.amount), 0)
@@ -64,7 +68,7 @@ export async function fetchDailyReportData(business, { includeProfit = false } =
 
   let netProfit
   if (includeProfit) {
-    const gross = activeSales.reduce((n, s) => n + calcSaleProfit(s.sale_items), 0)
+    const gross = sumCashSalesProfit(activeSales) + collected.profit
     netProfit = calcNetProfit({ grossProfit: gross + serviceSummary.profit, totalExpenses: expensesTotal })
   }
 

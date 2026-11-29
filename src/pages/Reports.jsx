@@ -2,7 +2,8 @@ import { useEffect, useState, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import ProLock from '../components/ProLock'
-import { calcSaleItemProfit, summarizeServiceTickets } from '../lib/money'
+import { calcSaleItemProfit, summarizeServiceTickets, summarizeCollections } from '../lib/money'
+import { fetchCollections } from '../lib/debtPayments'
 
 const PERIODS = [
     { key: 'today', label: 'Today' },
@@ -187,11 +188,12 @@ export default function Reports() {
         const { start, end, label } = periodRange(period, customFrom, customTo)
         const startISO = start.toISOString()
 
-        const [{ data: salesRaw }, { data: expensesRaw }, { data: stockRaw }, { data: servicesRaw }] = await Promise.all([
-            supabase.from('sales').select('id,total_amount,is_refunded,created_at,sale_items(quantity,unit_price,unit_cost,products(name),product_variants(name))').eq('business_id', business.id).gte('created_at', startISO),
+        const [{ data: salesRaw }, { data: expensesRaw }, { data: stockRaw }, { data: servicesRaw }, collectionsRaw] = await Promise.all([
+            supabase.from('sales').select('id,total_amount,is_refunded,is_credit,created_at,sale_items(quantity,unit_price,unit_cost,products(name),product_variants(name))').eq('business_id', business.id).gte('created_at', startISO),
             supabase.from('expenses').select('amount,category').eq('business_id', business.id).gte('created_at', startISO),
             supabase.from('product_stock').select('quantity,reorder_point,unit_cost').eq('business_id', business.id),
             supabase.from('service_tickets').select('amount,commission_amount,supply_cost,service_name,created_at,status').eq('business_id', business.id).eq('status', 'completed').gte('created_at', startISO),
+            fetchCollections(business.id, startISO),
         ])
 
         const validSales = (salesRaw || []).filter(s => !s.is_refunded)
@@ -201,8 +203,12 @@ export default function Reports() {
 
         validSales.forEach(sale => {
             (sale.sale_items || []).forEach(item => {
-                totalRevenue += Number(item.unit_price) * Number(item.quantity)
-                totalCost += Number(item.unit_cost) * Number(item.quantity)
+                // Credit/installment sales are not money received yet; their
+                // revenue and profit arrive via the collections added below.
+                if (!sale.is_credit) {
+                    totalRevenue += Number(item.unit_price) * Number(item.quantity)
+                    totalCost += Number(item.unit_cost) * Number(item.quantity)
+                }
                 const name = item.products?.name ? (item.product_variants?.name ? `${item.products.name} — ${item.product_variants.name}` : item.products.name) : 'Deleted product'
                 if (!productMap[name]) productMap[name] = { name, qty: 0, revenue: 0, profit: 0 }
                 productMap[name].qty += Number(item.quantity)
@@ -211,18 +217,23 @@ export default function Reports() {
             })
         })
 
+        // Money customers actually paid in this period: cost + profit parts.
+        const collections = summarizeCollections(collectionsRaw)
+        totalRevenue += collections.collected
+        totalCost += collections.cost
+
         const topProducts = Object.values(productMap).sort((a, b) => b.revenue - a.revenue).slice(0, 8)
 
         // Services (barbershop/salon-style tickets) count as revenue too, with
         // their commission + supplies used standing in for "cost of goods".
         const serviceMap = {}
-        ;(servicesRaw || []).forEach(t => {
-            const name = t.service_name || 'Service'
-            if (!serviceMap[name]) serviceMap[name] = { name, qty: 0, revenue: 0, profit: 0 }
-            serviceMap[name].qty += 1
-            serviceMap[name].revenue += Number(t.amount)
-            serviceMap[name].profit += Number(t.amount) - Number(t.commission_amount) - Number(t.supply_cost)
-        })
+            ; (servicesRaw || []).forEach(t => {
+                const name = t.service_name || 'Service'
+                if (!serviceMap[name]) serviceMap[name] = { name, qty: 0, revenue: 0, profit: 0 }
+                serviceMap[name].qty += 1
+                serviceMap[name].revenue += Number(t.amount)
+                serviceMap[name].profit += Number(t.amount) - Number(t.commission_amount) - Number(t.supply_cost)
+            })
         const topServices = Object.values(serviceMap).sort((a, b) => b.revenue - a.revenue).slice(0, 8)
         const serviceTotals = summarizeServiceTickets(servicesRaw)
         const servicesRevenue = serviceTotals.revenue
@@ -250,14 +261,20 @@ export default function Reports() {
         const revenueByDay = {}, countByDay = {}
         validSales.forEach(sale => {
             const day = sale.created_at.slice(0, 10)
-            revenueByDay[day] = (revenueByDay[day] || 0) + (sale.sale_items || []).reduce((s, i) => s + Number(i.unit_price) * Number(i.quantity), 0)
+            if (!sale.is_credit) {
+                revenueByDay[day] = (revenueByDay[day] || 0) + (sale.sale_items || []).reduce((s, i) => s + Number(i.unit_price) * Number(i.quantity), 0)
+            }
             countByDay[day] = (countByDay[day] || 0) + 1
         })
-        ;(servicesRaw || []).forEach(t => {
-            const day = t.created_at.slice(0, 10)
-            revenueByDay[day] = (revenueByDay[day] || 0) + Number(t.amount)
-            countByDay[day] = (countByDay[day] || 0) + 1
-        })
+            ; (collectionsRaw || []).forEach(p => {
+                const day = p.created_at.slice(0, 10)
+                revenueByDay[day] = (revenueByDay[day] || 0) + Number(p.cost_portion || 0) + Number(p.profit_portion || 0)
+            })
+            ; (servicesRaw || []).forEach(t => {
+                const day = t.created_at.slice(0, 10)
+                revenueByDay[day] = (revenueByDay[day] || 0) + Number(t.amount)
+                countByDay[day] = (countByDay[day] || 0) + 1
+            })
 
         const allDays = []
         const cursor = new Date(start); cursor.setHours(0, 0, 0, 0)
