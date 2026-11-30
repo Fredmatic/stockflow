@@ -151,3 +151,41 @@ export async function refundCreditSale({ business, setBusiness, sale, note, staf
     }
     return { paid, unpaid }
 }
+
+/**
+ * Refund a CASH sale. A cash sale returned its cost to capital when it was
+ * made (see pushSaleToServer in Sell.jsx), so refunding it must take that
+ * cost back out — otherwise capital stays too high.
+ *
+ * Sales made before capital tracking existed never credited capital, so if
+ * the sale is older than the business's first capital entry we skip it.
+ */
+export async function reverseCashSaleCapital({ business, setBusiness, sale, staffId }) {
+    const cost = (sale.sale_items || []).reduce(
+        (n, i) => n + (Number(i.quantity) || 0) * (Number(i.unit_cost) || 0),
+        0
+    )
+    if (cost <= 0) return { costReversed: 0 }
+
+    const { data: first } = await supabase
+        .from('capital_transactions')
+        .select('created_at')
+        .eq('business_id', business.id)
+        .order('created_at', { ascending: true })
+        .limit(1)
+    const firstAt = first?.[0]?.created_at
+    if (!firstAt || new Date(sale.created_at) < new Date(firstAt)) return { costReversed: 0 }
+
+    const { data: biz } = await supabase.from('businesses').select('capital_balance').eq('id', business.id).single()
+    const newBalance = Number(biz?.capital_balance || 0) - cost
+    await supabase.from('businesses').update({ capital_balance: newBalance }).eq('id', business.id)
+    await supabase.from('capital_transactions').insert({
+        business_id: business.id,
+        type: 'adjustment',
+        amount: -cost,
+        note: 'Refund of cash sale — cost taken back out of capital',
+        staff_user_id: staffId || null,
+    })
+    if (setBusiness) setBusiness((prev) => (prev ? { ...prev, capital_balance: newBalance } : prev))
+    return { costReversed: cost }
+}

@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import Spinner from '../components/Spinner'
 import { getProfile } from '../lib/businessTypes'
-import { fetchCollections, refundCreditSale } from '../lib/debtPayments'
+import { fetchCollections, refundCreditSale, reverseCashSaleCapital } from '../lib/debtPayments'
 import { summarizeCollections, sumCashSalesRevenue, sumCashSalesProfit } from '../lib/money'
 function exportToCSV(sales, businessName) {
   const rows = [['Date', 'Time', 'Staff', 'Customer', 'Type', 'Items', 'Total (UGX)', 'Cost (UGX)', 'Profit (UGX)', 'Refunded']]
@@ -237,6 +237,9 @@ export default function Sales() {
       //    the customer already paid (reverses profit + capital share).
       if (sale.is_credit && sale.customer_id) {
         await refundCreditSale({ business, setBusiness, sale, note, staffId: activeStaff?.id })
+      } else if (!sale.is_credit) {
+        // 4. Cash sale — its cost was returned to capital at sale time; take it back.
+        await reverseCashSaleCapital({ business, setBusiness, sale, staffId: activeStaff?.id })
       }
 
       await load()

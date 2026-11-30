@@ -6,6 +6,8 @@ import { getProfile, servicesEnabled } from '../lib/businessTypes'
 import Spinner from '../components/Spinner'
 import AddBusinessModal from '../components/AddBusinessModal'
 import WhatsAppReportButton from '../components/WhatsAppReportButton'
+import { sumCashSalesRevenue, summarizeCollections } from '../lib/money'
+import { fetchCollections } from '../lib/debtPayments'
 
 // "My Businesses" — every business this owner runs, side by side, with today's
 // takings for each, so the owner can see the whole picture and jump into any one.
@@ -26,13 +28,15 @@ export default function Businesses() {
 
       const entries = await Promise.all(
         businesses.map(async (b) => {
-          const [sales, services, stock, open] = await Promise.all([
-            supabase.from('sales').select('total_amount, is_refunded').eq('business_id', b.id).gte('created_at', since),
+          const [sales, services, stock, open, collections] = await Promise.all([
+            supabase.from('sales').select('total_amount, is_refunded, is_credit').eq('business_id', b.id).gte('created_at', since),
             supabase.from('service_tickets').select('amount, status').eq('business_id', b.id).gte('created_at', since),
             supabase.from('product_stock').select('status').eq('business_id', b.id).in('status', ['low_stock', 'out_of_stock']),
             supabase.from('service_tickets').select('id', { count: 'exact', head: true }).eq('business_id', b.id).in('status', ['booked', 'in_progress', 'ready']),
+            fetchCollections(b.id, since),
           ])
-          const salesTotal = (sales.data || []).filter((s) => !s.is_refunded).reduce((n, s) => n + Number(s.total_amount), 0)
+          // Cash sales plus what customers actually paid today (credit isn't cash yet).
+          const salesTotal = sumCashSalesRevenue(sales.data) + summarizeCollections(collections).collected
           const servicesTotal = (services.data || [])
             .filter((s) => !s.status || s.status === 'completed')
             .reduce((n, s) => n + Number(s.amount), 0)
