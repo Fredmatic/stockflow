@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import Spinner from '../components/Spinner'
+import RemoveStockModal from '../components/RemoveStockModal'
 import { ScannerModal, ScanIcon } from '../components/Scanner'
 import { getProfile, expiryStatus, daysUntil } from '../lib/businessTypes'
 
@@ -270,6 +271,7 @@ function ProductForm({ business, product, onClose, onSaved }) {
   const [imagePreview, setImagePreview] = useState(product?.image_url || null)
   const [removeImage, setRemoveImage] = useState(false)
   const [scanning, setScanning] = useState(false)
+  const [removingStock, setRemovingStock] = useState(false)
 
   useEffect(() => {
     if (isEditing && product?.has_variants) {
@@ -841,12 +843,25 @@ function ProductForm({ business, product, onClose, onSaved }) {
             <button type="submit" disabled={busy} className="btn-primary flex-1">{busy ? 'Saving…' : 'Save'}</button>
           </div>
           {product && (
-            <button type="button" onClick={handleDeactivate} className="text-xs text-brick block mx-auto pt-2">
-              Remove product
-            </button>
+            <div className="flex items-center justify-center gap-4 pt-2">
+              <button type="button" onClick={() => setRemovingStock(true)} className="text-xs text-amber">
+                Remove stock (not sold)
+              </button>
+              <button type="button" onClick={handleDeactivate} className="text-xs text-brick">
+                Remove product
+              </button>
+            </div>
           )}
         </form>
       </div>
+
+      {removingStock && product && (
+        <RemoveStockModal
+          product={product}
+          onClose={() => setRemovingStock(false)}
+          onDone={onSaved}
+        />
+      )}
 
       {scanning && (
         <ScannerModal
