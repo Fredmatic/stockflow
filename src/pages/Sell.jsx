@@ -388,7 +388,7 @@ function CartDrawer({
   newCustomerName, setNewCustomerName, newCustomerPhone, setNewCustomerPhone,
   createCustomer, customerBusy, completeSale, busy, message, lastReceipt,
   isOwner, showBackdate, setShowBackdate, backdateAt, setBackdateAt,
-  business, saleMeta, setSaleMeta, hasRx,
+  business, saleMeta, setSaleMeta, hasRx, buyerName, setBuyerName,
   installmentAmount, setInstallmentAmount, installmentFrequency, setInstallmentFrequency,
   installmentFirstDue, setInstallmentFirstDue,
 }) {
@@ -482,6 +482,15 @@ function CartDrawer({
               <button type="button" onClick={() => setPaymentMethodSafe('installments')}
                 className={`flex-1 ${paymentMethod === 'installments' ? 'btn-primary' : 'btn-secondary'}`}>Installments</button>
             </div>
+
+            {paymentMethod === 'cash' && (
+
+              <input className="input w-full mb-2" placeholder="Customer name (optional)" maxLength={60}
+
+                value={buyerName} onChange={(e) => setBuyerName(e.target.value)} />
+
+            )}
+
 
             {paymentMethod === 'installments' && (
               <div className="card p-3 space-y-2">
@@ -688,6 +697,8 @@ export default function Sell() {
   const [customers, setCustomers] = useState([])
   const [customerSearch, setCustomerSearch] = useState('')
   const [selectedCustomer, setSelectedCustomer] = useState(null)
+  // Optional name typed for cash sales — printed on the receipt only (credit/installments use the selected customer).
+  const [buyerName, setBuyerName] = useState('')
   const [addingCustomer, setAddingCustomer] = useState(false)
   const [newCustomerName, setNewCustomerName] = useState('')
   const [newCustomerPhone, setNewCustomerPhone] = useState('')
@@ -929,7 +940,7 @@ export default function Sell() {
       items: cart.map((i) => ({ name: displayName(i.item), quantity: i.quantity, unitPrice: unitPriceFor(i) })),
       total,
       paymentMethod,
-      customerName: (paymentMethod === 'credit' || paymentMethod === 'installments') ? selectedCustomer?.name : null,
+      customerName: (paymentMethod === 'credit' || paymentMethod === 'installments') ? selectedCustomer?.name : (buyerName.trim() || null),
       extraLines: receiptExtraLines(business, meta),
       receiptNumber: getReceiptNumber(business, receiptDate),
       date: receiptDate,
@@ -968,7 +979,7 @@ export default function Sell() {
       }
       setLastReceipt(receiptData)
       setShowReceipt(true)
-      setCart([]); setPaymentMethod('cash'); setSelectedCustomer(null); setCustomerSearch(''); setSaleMeta(initialSaleMeta(business))
+      setCart([]); setPaymentMethod('cash'); setSelectedCustomer(null); setCustomerSearch(''); setBuyerName(''); setSaleMeta(initialSaleMeta(business))
       setShowCartDrawer(false)
       setBackdateAt(''); setShowBackdate(false)
       setTimeout(() => setMessage(''), 15000)
@@ -980,7 +991,7 @@ export default function Sell() {
       setMessage(`📴 No connection — sale saved and will sync automatically (UGX ${total.toLocaleString()}).`)
       setLastReceipt(receiptData)
       setShowReceipt(true)
-      setCart([]); setPaymentMethod('cash'); setSelectedCustomer(null); setCustomerSearch(''); setSaleMeta(initialSaleMeta(business))
+      setCart([]); setPaymentMethod('cash'); setSelectedCustomer(null); setCustomerSearch(''); setBuyerName(''); setSaleMeta(initialSaleMeta(business))
       setShowCartDrawer(false)
       setBackdateAt(''); setShowBackdate(false)
       setTimeout(() => setMessage(''), 15000)
@@ -1194,6 +1205,11 @@ export default function Sell() {
                 <button type="button" onClick={() => setPaymentMethodSafe('installments')}
                   className={`flex-1 ${paymentMethod === 'installments' ? 'btn-primary' : 'btn-secondary'}`}>Installments</button>
               </div>
+              {paymentMethod === 'cash' && (
+                <input className="input w-full mb-2" placeholder="Customer name (optional)" maxLength={60}
+                  value={buyerName} onChange={(e) => setBuyerName(e.target.value)} />
+              )}
+
               {paymentMethod === 'installments' && (
                 <div className="card p-3 space-y-2">
                   {!selectedCustomer ? (
@@ -1350,6 +1366,8 @@ export default function Sell() {
         saleMeta={saleMeta}
         setSaleMeta={setSaleMeta}
         hasRx={hasRx}
+        buyerName={buyerName}
+        setBuyerName={setBuyerName}
         selectedCustomer={selectedCustomer}
         setSelectedCustomer={setSelectedCustomer}
         customers={customers}
