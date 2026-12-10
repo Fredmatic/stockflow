@@ -6,6 +6,7 @@ import BackdateControl from '../components/BackdateControl'
 import { enqueueSale, getQueue, removeFromQueue, markSyncFailed, getFailedSales, clearFailedSales, queueCount } from '../lib/offlineQueue'
 import SaleMetaFields, { initialSaleMeta, validateSaleMeta, cleanSaleMeta } from '../components/SaleMetaFields'
 import { getProfile, isStockTracked, priceForQuantity } from '../lib/businessTypes'
+import { shareReceiptImage, prepareReceiptImage } from '../lib/receiptImage'
 
 function lineId(item) {
   return item.variant_id || item.product_id
@@ -88,7 +89,7 @@ function buildReceiptText(receipt) {
   lines.push(`*💰 TOTAL: UGX ${receipt.total.toLocaleString()}*`)
   lines.push(`💳 Payment: ${receipt.paymentMethod === 'cash' ? 'Cash' : receipt.paymentMethod === 'credit' ? 'On Credit' : 'Installments'}`)
   if (receipt.customerName) lines.push(`Customer: ${receipt.customerName}`)
-  ;(receipt.extraLines || []).forEach((l) => lines.push(l))
+    ; (receipt.extraLines || []).forEach((l) => lines.push(l))
   lines.push('')
   lines.push(receipt.paymentMethod === 'cash' ? '🟢 PAYMENT RECEIVED' : receipt.paymentMethod === 'credit' ? '🟠 PAYMENT PENDING' : '🟠 PAYMENT PLAN')
   if (receipt.paymentMethod !== 'cash') lines.push(`Amount Due: UGX ${receipt.total.toLocaleString()}`)
@@ -114,7 +115,29 @@ function shareReceiptWhatsApp(receipt) {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
+
+// Share the receipt as a PNG image. On phones this opens the share sheet (pick WhatsApp → a chat);
+// on desktop the image is downloaded/copied and WhatsApp opens so it can be attached/pasted.
+async function shareReceiptImageWhatsApp(receipt) {
+  try {
+    const result = await shareReceiptImage(receipt)
+    if (result === 'downloaded' || result === 'copied') {
+      window.open(`https://wa.me/?text=${encodeURIComponent(`Here is your receipt from ${receipt.businessName}.`)}`, '_blank', 'noopener,noreferrer')
+      alert(result === 'copied'
+        ? 'Receipt image copied and downloaded. Paste (Ctrl+V) or attach it in the WhatsApp chat.'
+        : 'Receipt image downloaded. Attach the PNG in the WhatsApp chat to send it.')
+    }
+  } catch (error) {
+    alert(`Unable to share receipt image: ${error.message}`)
+  }
+}
+
 function ReceiptModal({ receipt, onClose }) {
+  // Render the image in the background so "Share as image" is instant (needed for iOS share sheet).
+  useEffect(() => {
+    if (receipt) prepareReceiptImage(receipt).catch(() => { })
+  }, [receipt])
+
   if (!receipt) return null
 
   function printReceipt() {
@@ -192,6 +215,7 @@ function ReceiptModal({ receipt, onClose }) {
         <div className="receipt-actions">
           <button onClick={printReceipt} className="btn-secondary">🖨️ Print Receipt</button>
           <button onClick={() => shareReceiptWhatsApp(receipt)} className="receipt-whatsapp">💬 Share on WhatsApp</button>
+          <button onClick={() => shareReceiptImageWhatsApp(receipt)} className="receipt-whatsapp">🖼️ Share as image</button>
           <button onClick={() => window.print()} className="btn-secondary">⬇️ Save / Print</button>
         </div>
       </div>
@@ -385,15 +409,21 @@ function CartDrawer({
             <div className="mb-3 bg-brand-light rounded-md px-3 py-2 space-y-2">
               <p className="text-sm text-brand-dark">{message}</p>
               {lastReceipt && !message.startsWith('Error') && (
-                <button
-                  onClick={() => shareReceiptWhatsApp(lastReceipt)}
-                  className="text-xs font-medium text-white bg-[#25D366] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5"
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.74.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.9-4.45 9.9-9.92 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm0 18.15h-.01a8.2 8.2 0 0 1-4.18-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.22 8.22 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.2 8.2 0 0 1 2.41 5.83c0 4.55-3.7 8.23-8.25 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.17.25-.64.81-.78.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.02-.38.11-.51.11-.11.25-.29.37-.43.12-.14.16-.25.25-.41.08-.17.04-.31-.02-.44-.06-.12-.56-1.35-.76-1.85-.2-.48-.41-.42-.56-.42-.14 0-.31-.01-.47-.01a.9.9 0 0 0-.66.31c-.23.25-.86.84-.86 2.05s.88 2.38 1 2.54c.12.17 1.74 2.66 4.22 3.73.59.25 1.05.4 1.41.52.59.19 1.13.16 1.55.1.47-.07 1.47-.6 1.68-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.28z" />
-                  </svg>
-                  Share receipt on WhatsApp
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => shareReceiptWhatsApp(lastReceipt)}
+                    className="text-xs font-medium text-white bg-[#25D366] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.74.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.9-4.45 9.9-9.92 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm0 18.15h-.01a8.2 8.2 0 0 1-4.18-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.22 8.22 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.2 8.2 0 0 1 2.41 5.83c0 4.55-3.7 8.23-8.25 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.17.25-.64.81-.78.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.02-.38.11-.51.11-.11.25-.29.37-.43.12-.14.16-.25.25-.41.08-.17.04-.31-.02-.44-.06-.12-.56-1.35-.76-1.85-.2-.48-.41-.42-.56-.42-.14 0-.31-.01-.47-.01a.9.9 0 0 0-.66.31c-.23.25-.86.84-.86 2.05s.88 2.38 1 2.54c.12.17 1.74 2.66 4.22 3.73.59.25 1.05.4 1.41.52.59.19 1.13.16 1.55.1.47-.07 1.47-.6 1.68-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.28z" />
+                    </svg>
+                    Share receipt on WhatsApp
+                  </button>
+                  <button onClick={() => shareReceiptImageWhatsApp(lastReceipt)}
+                    className="text-xs font-medium text-white bg-[#128C7E] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5">
+                    🖼️ Share as image
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -941,7 +971,7 @@ export default function Sell() {
       setCart([]); setPaymentMethod('cash'); setSelectedCustomer(null); setCustomerSearch(''); setSaleMeta(initialSaleMeta(business))
       setShowCartDrawer(false)
       setBackdateAt(''); setShowBackdate(false)
-      setTimeout(() => { setMessage(''); setLastReceipt(null) }, 15000)
+      setTimeout(() => setMessage(''), 15000)
     }
 
     function onOffline() {
@@ -953,7 +983,7 @@ export default function Sell() {
       setCart([]); setPaymentMethod('cash'); setSelectedCustomer(null); setCustomerSearch(''); setSaleMeta(initialSaleMeta(business))
       setShowCartDrawer(false)
       setBackdateAt(''); setShowBackdate(false)
-      setTimeout(() => { setMessage(''); setLastReceipt(null) }, 15000)
+      setTimeout(() => setMessage(''), 15000)
     }
 
     if (!navigator.onLine) { onOffline(); setBusy(false); return }
@@ -1023,10 +1053,16 @@ export default function Sell() {
             <div className="mb-3 bg-brand-light rounded-md px-3 py-2 space-y-2 md:hidden">
               <p className="text-sm text-brand-dark">{message}</p>
               {lastReceipt && !message.startsWith('Error') && (
-                <button onClick={() => shareReceiptWhatsApp(lastReceipt)}
-                  className="text-xs font-medium text-white bg-[#25D366] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5">
-                  Share receipt on WhatsApp
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => shareReceiptWhatsApp(lastReceipt)}
+                    className="text-xs font-medium text-white bg-[#25D366] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5">
+                    Share receipt on WhatsApp
+                  </button>
+                  <button onClick={() => shareReceiptImageWhatsApp(lastReceipt)}
+                    className="text-xs font-medium text-white bg-[#128C7E] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5">
+                    🖼️ Share as image
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -1085,13 +1121,19 @@ export default function Sell() {
             <div className="mb-3 bg-brand-light rounded-md px-3 py-2 space-y-2">
               <p className="text-sm text-brand-dark">{message}</p>
               {lastReceipt && !message.startsWith('Error') && (
-                <button onClick={() => shareReceiptWhatsApp(lastReceipt)}
-                  className="text-xs font-medium text-white bg-[#25D366] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.74.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.9-4.45 9.9-9.92 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm0 18.15h-.01a8.2 8.2 0 0 1-4.18-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.22 8.22 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.2 8.2 0 0 1 2.41 5.83c0 4.55-3.7 8.23-8.25 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.17.25-.64.81-.78.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.02-.38.11-.51.11-.11.25-.29.37-.43.12-.14.16-.25.25-.41.08-.17.04-.31-.02-.44-.06-.12-.56-1.35-.76-1.85-.2-.48-.41-.42-.56-.42-.14 0-.31-.01-.47-.01a.9.9 0 0 0-.66.31c-.23.25-.86.84-.86 2.05s.88 2.38 1 2.54c.12.17 1.74 2.66 4.22 3.73.59.25 1.05.4 1.41.52.59.19 1.13.16 1.55.1.47-.07 1.47-.6 1.68-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.28z" />
-                  </svg>
-                  Share receipt on WhatsApp
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  <button onClick={() => shareReceiptWhatsApp(lastReceipt)}
+                    className="text-xs font-medium text-white bg-[#25D366] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.74.46 3.45 1.32 4.95L2.05 22l5.25-1.38a9.9 9.9 0 0 0 4.74 1.21h.01c5.46 0 9.9-4.45 9.9-9.92 0-2.65-1.03-5.14-2.9-7.01A9.82 9.82 0 0 0 12.04 2zm0 18.15h-.01a8.2 8.2 0 0 1-4.18-1.15l-.3-.18-3.12.82.83-3.04-.2-.31a8.22 8.22 0 0 1-1.26-4.38c0-4.54 3.7-8.24 8.25-8.24a8.2 8.2 0 0 1 5.83 2.42 8.2 8.2 0 0 1 2.41 5.83c0 4.55-3.7 8.23-8.25 8.23zm4.52-6.16c-.25-.12-1.47-.72-1.69-.81-.23-.08-.39-.12-.56.13-.17.25-.64.81-.78.97-.14.17-.29.19-.54.06-.25-.12-1.05-.39-1.99-1.23-.74-.66-1.23-1.47-1.38-1.72-.14-.25-.02-.38.11-.51.11-.11.25-.29.37-.43.12-.14.16-.25.25-.41.08-.17.04-.31-.02-.44-.06-.12-.56-1.35-.76-1.85-.2-.48-.41-.42-.56-.42-.14 0-.31-.01-.47-.01a.9.9 0 0 0-.66.31c-.23.25-.86.84-.86 2.05s.88 2.38 1 2.54c.12.17 1.74 2.66 4.22 3.73.59.25 1.05.4 1.41.52.59.19 1.13.16 1.55.1.47-.07 1.47-.6 1.68-1.18.21-.58.21-1.07.14-1.18-.06-.1-.22-.16-.47-.28z" />
+                    </svg>
+                    Share receipt on WhatsApp
+                  </button>
+                  <button onClick={() => shareReceiptImageWhatsApp(lastReceipt)}
+                    className="text-xs font-medium text-white bg-[#128C7E] rounded-md px-3 py-1.5 inline-flex items-center gap-1.5">
+                    🖼️ Share as image
+                  </button>
+                </div>
               )}
             </div>
           )}
