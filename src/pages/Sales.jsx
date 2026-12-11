@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import Spinner from '../components/Spinner'
 import { getProfile } from '../lib/businessTypes'
-import { fetchCollections, refundCreditSale, reverseCashSaleCapital } from '../lib/debtPayments'
+import { fetchCollections, fetchCreditCoverage, refundCreditSale, reverseCashSaleCapital } from '../lib/debtPayments'
 import { summarizeCollections, sumCashSalesRevenue, sumCashSalesProfit } from '../lib/money'
 function exportToCSV(sales, businessName) {
   const rows = [['Date', 'Time', 'Staff', 'Customer', 'Type', 'Items', 'Total (UGX)', 'Cost (UGX)', 'Profit (UGX)', 'Refunded']]
@@ -84,6 +84,8 @@ export default function Sales() {
   const [collections, setCollections] = useState([])
   const [loading, setLoading] = useState(true)
   const [expanded, setExpanded] = useState(null)
+  const [coverage, setCoverage] = useState(() => new Map()) // credit sale id → amount paid
+  const lastLoadRef = useRef(0)
 
   const canSeeNetProfit = activeStaff?.role === 'owner'
   const canRefund = activeStaff?.role === 'owner' || activeStaff?.role === 'manager'
@@ -94,8 +96,25 @@ export default function Sales() {
     load()
   }, [business, range])
 
-  async function load() {
-    setLoading(true)
+  // Come back to this page/tab (e.g. after taking a payment on the Clients page) → refresh quietly.
+  useEffect(() => {
+    if (!business) return
+    function refreshIfVisible() {
+      if (document.visibilityState !== 'visible') return
+      if (Date.now() - lastLoadRef.current < 3000) return
+      load(true)
+    }
+    document.addEventListener('visibilitychange', refreshIfVisible)
+    window.addEventListener('focus', refreshIfVisible)
+    return () => {
+      document.removeEventListener('visibilitychange', refreshIfVisible)
+      window.removeEventListener('focus', refreshIfVisible)
+    }
+  }, [business, range])
+
+  async function load(silent = false) {
+    lastLoadRef.current = Date.now()
+    if (!silent) setLoading(true)
     let query = supabase
       .from('sales')
       .select('*, staff_users!sales_staff_user_id_fkey(name), customers(name), debt_transactions(type, amount, cost_portion, profit_portion), sale_items(id, quantity, unit_price, unit_cost, product_id, variant_id, products(name), product_variants(name))')
@@ -112,6 +131,12 @@ export default function Sales() {
     } else {
       setSales(data || [])
     }
+
+    // How much of each credit sale is paid (same maths as the Clients page balance).
+    setCoverage(await fetchCreditCoverage(
+      business.id,
+      (data || []).filter((x) => x.is_credit).map((x) => x.customer_id)
+    ))
 
     // Money customers paid in this range against credit / installments.
     setCollections(await fetchCollections(business.id, from ? from.toISOString() : '1970-01-01T00:00:00Z'))
@@ -160,7 +185,7 @@ export default function Sales() {
       }
     }
     return Object.values(byProduct).sort((a, b) => b.revenue - a.revenue)
-  }, [sales])
+  }, [sales, coverage])
 
   const staffBreakdown = useMemo(() => {
     const byStaff = {}
@@ -177,7 +202,7 @@ export default function Sales() {
       byStaff[key].itemsSold += (s.sale_items || []).reduce((sum, i) => sum + i.quantity, 0)
     }
     return Object.values(byStaff).sort((a, b) => b.revenue - a.revenue)
-  }, [sales])
+  }, [sales, coverage])
 
   // Share of a sale that is money in hand: 1 for cash sales; for credit /
   // installment sales, how much of the total the customer has paid so far.
@@ -185,10 +210,16 @@ export default function Sales() {
     if (!s.is_credit) return 1
     const total = Number(s.total_amount)
     if (!total) return 0
-    const paid = (s.debt_transactions || [])
+    return Math.min(1, paidAmount(s) / total)
+  }
+
+  // Money received so far on a credit sale. Falls back to the payments linked to the sale
+  // if the coverage lookup hasn't returned this sale.
+  function paidAmount(s) {
+    if (coverage.has(s.id)) return coverage.get(s.id)
+    return (s.debt_transactions || [])
       .filter((t) => t.type === 'payment')
       .reduce((n, t) => n + Number(t.amount), 0)
-    return Math.min(1, paid / total)
   }
 
   function saleProfit(s) {
@@ -363,11 +394,23 @@ export default function Sales() {
                           </div>
                           <div className="text-xs text-muted">
                             {s.staff_users?.name || 'Unknown staff'} · {itemCount} item{itemCount === 1 ? '' : 's'}
-                            {s.is_credit && (
-                              <span className="ml-2 text-brick bg-brick-light rounded-full px-2 py-0.5">
-                                Credit{s.customers?.name ? ` · ${s.customers.name}` : ''} · paid UGX {Math.round(paidFraction(s) * Number(s.total_amount)).toLocaleString()} of {Number(s.total_amount).toLocaleString()}
-                              </span>
-                            )}
+                            {s.is_credit && !s.is_refunded && (() => {
+                              const total = Number(s.total_amount)
+                              const paid = Math.min(total, Math.round(paidAmount(s)))
+                              const who = s.customers?.name ? ` · ${s.customers.name}` : ''
+                              if (paid >= total) {
+                                return (
+                                  <span className="ml-2 text-brand-dark bg-brand-light rounded-full px-2 py-0.5">
+                                    ✓ Paid in full{who} · UGX {total.toLocaleString()}
+                                  </span>
+                                )
+                              }
+                              return (
+                                <span className={`ml-2 rounded-full px-2 py-0.5 ${paid > 0 ? 'text-amber-700 bg-amber-100' : 'text-brick bg-brick-light'}`}>
+                                  {paid > 0 ? 'Partly paid' : 'Unpaid credit'}{who} · paid UGX {paid.toLocaleString()} of {total.toLocaleString()}
+                                </span>
+                              )
+                            })()}
                             {s.is_refunded && (
                               <span className="ml-2 text-white bg-gray-400 rounded-full px-2 py-0.5">
                                 Refunded

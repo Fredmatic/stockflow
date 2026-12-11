@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  coverCreditSales,
   calcCommission,
   calcServiceProfit,
   calcSaleItemProfit,
@@ -176,5 +177,42 @@ describe('credit-sale accounting', () => {
       { amount: 10000, cost_portion: 0, profit_portion: 0 },
     ])
     expect(r).toEqual({ collected: 5000, cost: 3000, profit: 2000 })
+  })
+})
+
+
+describe('coverCreditSales', () => {
+  const L = (type, amount, sale_id, created_at, note = null, customer_id = 'c1') => ({ customer_id, type, amount, sale_id, created_at, note })
+  it('pays oldest credit first, even with payments that have no sale link', () => {
+    const ledger = [
+      L('credit_sale', 100000, 'A', '2026-01-01'),
+      L('credit_sale', 50000, 'B', '2026-01-02'),
+      L('payment', 120000, null, '2026-01-03'), // old-style unlinked payment
+    ]
+    const m = coverCreditSales(ledger)
+    expect(m.get('A')).toBe(100000)
+    expect(m.get('B')).toBe(20000)
+  })
+  it('counts opening balance first and ignores refunded sales and refund rows', () => {
+    const ledger = [
+      L('credit_sale', 30000, null, '2026-01-01', 'Opening balance'),
+      L('credit_sale', 50000, 'A', '2026-01-02'),
+      L('credit_sale', 40000, 'R', '2026-01-03'),
+      L('payment', 60000, null, '2026-01-04'),
+      L('payment', 40000, 'R', '2026-01-05', 'Refund · reversed'),
+    ]
+    const m = coverCreditSales(ledger, new Set(['R']))
+    expect(m.get('A')).toBe(30000)
+    expect(m.has('R')).toBe(false)
+  })
+  it('keeps customers separate', () => {
+    const ledger = [
+      L('credit_sale', 10000, 'A', '2026-01-01', null, 'c1'),
+      L('credit_sale', 10000, 'B', '2026-01-01', null, 'c2'),
+      L('payment', 10000, null, '2026-01-02', null, 'c2'),
+    ]
+    const m = coverCreditSales(ledger)
+    expect(m.get('A')).toBe(0)
+    expect(m.get('B')).toBe(10000)
   })
 })

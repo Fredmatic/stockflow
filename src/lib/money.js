@@ -161,3 +161,37 @@ export function summarizeCollections(payments) {
     { collected: 0, cost: 0, profit: 0 }
   )
 }
+
+
+/**
+ * How much of each credit sale has been paid, worked out the same way the Clients
+ * page works out a balance: all of a customer's payments, oldest credit first.
+ * This counts payments that were never linked to a sale (older payments, extra money).
+ *
+ * `ledger`: debt_transactions rows { customer_id, type, amount, sale_id, note, created_at }.
+ * `refundedSaleIds`: Set of sale ids that were refunded (skipped, like on the Clients page).
+ * Returns Map<saleId, paidAmount>.
+ */
+export function coverCreditSales(ledger, refundedSaleIds = new Set()) {
+  const byCustomer = new Map()
+  for (const t of ledger || []) {
+    if (!byCustomer.has(t.customer_id)) byCustomer.set(t.customer_id, [])
+    byCustomer.get(t.customer_id).push(t)
+  }
+  const result = new Map()
+  for (const rows of byCustomer.values()) {
+    rows.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
+    let pool = rows
+      .filter((t) => t.type === 'payment'
+        && !String(t.note || '').toLowerCase().startsWith('refund')
+        && !refundedSaleIds.has(t.sale_id))
+      .reduce((n, t) => n + Number(t.amount), 0)
+    for (const t of rows) {
+      if (t.type !== 'credit_sale' || refundedSaleIds.has(t.sale_id)) continue
+      const covered = Math.min(pool, Number(t.amount))
+      pool -= covered
+      if (t.sale_id) result.set(t.sale_id, covered)
+    }
+  }
+  return result
+}

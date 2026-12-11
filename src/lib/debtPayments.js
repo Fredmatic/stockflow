@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { allocateDebtPayment, calcSaleCost } from './money'
+import { allocateDebtPayment, calcSaleCost, coverCreditSales } from './money'
 
 const isRefundRow = (t) => (t.note || '').toLowerCase().startsWith('refund')
 
@@ -93,6 +93,21 @@ export async function recordDebtPayment({ business, setBusiness, customerId, cus
     }
 
     return { costRecovered, profitEarned }
+}
+
+/** Paid amount per credit sale (Map saleId → amount) for these customers, matching the Clients page balances. */
+export async function fetchCreditCoverage(businessId, customerIds) {
+    const ids = [...new Set((customerIds || []).filter(Boolean))]
+    if (!ids.length) return new Map()
+    const [{ data: ledger }, { data: sales }] = await Promise.all([
+        supabase.from('debt_transactions')
+            .select('customer_id, type, amount, sale_id, note, created_at')
+            .eq('business_id', businessId).in('customer_id', ids)
+            .order('created_at', { ascending: true }),
+        supabase.from('sales').select('id').eq('business_id', businessId)
+            .in('customer_id', ids).eq('is_credit', true).eq('is_refunded', true),
+    ])
+    return coverCreditSales(ledger || [], new Set((sales || []).map((x) => x.id)))
 }
 
 /** Debt payments received since `sinceISO` — feeds Dashboard / Sales / Reports. */
