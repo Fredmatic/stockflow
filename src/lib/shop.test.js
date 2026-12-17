@@ -57,3 +57,13 @@ describe('reconcileCart', () => {
     expect(reconcileCart(cart, products)).toBe(cart)
   })
 })
+
+import { getTheme, SHOP_THEMES } from './shop'
+describe('shop themes', () => {
+  it('falls back to the first theme for missing or unknown keys', () => {
+    expect(getTheme(null).key).toBe('cobalt')
+    expect(getTheme('nonsense').key).toBe('cobalt')
+    expect(getTheme('gold').accent).toBe('#F5B700')
+    expect(SHOP_THEMES.length).toBe(6)
+  })
+})

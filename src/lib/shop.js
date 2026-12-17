@@ -90,3 +90,14 @@ export function reconcileCart(cart, products) {
   const same = next.length === (cart || []).length && next.every((l, i) => l.price === cart[i].price)
   return same ? cart : next
 }
+
+// Accent colours the owner can pick for the shop. `on` = text colour that reads on the accent.
+export const SHOP_THEMES = [
+  { key: 'cobalt', label: 'Cobalt', accent: '#2548FF', on: '#FFFFFF' },
+  { key: 'sunrise', label: 'Sunrise', accent: '#FF6A1A', on: '#101540' },
+  { key: 'leaf', label: 'Leaf', accent: '#0F8A4B', on: '#FFFFFF' },
+  { key: 'magenta', label: 'Magenta', accent: '#D81B8C', on: '#FFFFFF' },
+  { key: 'gold', label: 'Gold', accent: '#F5B700', on: '#101540' },
+  { key: 'plum', label: 'Plum', accent: '#6B2FD6', on: '#FFFFFF' },
+]
+export const getTheme = (key) => SHOP_THEMES.find((t) => t.key === key) || SHOP_THEMES[0]

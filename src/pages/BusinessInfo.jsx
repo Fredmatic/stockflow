@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import BusinessTypePicker from '../components/BusinessTypePicker'
 import { getProfile, servicesEnabled } from '../lib/businessTypes'
-import { slugify, isValidSlug, shopUrl, SLUG_HELP } from '../lib/shop'
+import { slugify, isValidSlug, shopUrl, SLUG_HELP, SHOP_THEMES, getTheme } from '../lib/shop'
 import { whatsappLink } from '../lib/whatsapp'
 
 const SOCIAL_PLATFORMS = ['TikTok', 'Instagram', 'Facebook', 'X (Twitter)']
@@ -195,6 +195,7 @@ function ShopCard() {
     const { business, setBusiness } = useAuth()
     const [enabled, setEnabled] = useState(!!business?.shop_enabled)
     const [slug, setSlug] = useState(business?.shop_slug || slugify(business?.name))
+    const [theme, setTheme] = useState(getTheme(business?.shop_theme).key)
     const [saving, setSaving] = useState(false)
     const [message, setMessage] = useState('')
     const [error, setError] = useState('')
@@ -210,7 +211,7 @@ function ShopCard() {
         const clean = slugify(slug)
         if (enabled && !isValidSlug(clean)) return setError(`Shop address must be ${SLUG_HELP}.`)
         setSaving(true)
-        const updates = { shop_enabled: enabled, shop_slug: isValidSlug(clean) ? clean : (business.shop_slug || null) }
+        const updates = { shop_enabled: enabled, shop_theme: theme, shop_slug: isValidSlug(clean) ? clean : (business.shop_slug || null) }
         const { error: err } = await supabase.from('businesses').update(updates).eq('id', business.id)
         setSaving(false)
         if (err) {
@@ -252,6 +253,25 @@ function ShopCard() {
                     <input className="input flex-1" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="fredmatic-shop" />
                 </div>
                 <p className="text-xs text-muted mt-1">{SLUG_HELP}. Customers order on the WhatsApp number in Business info above.</p>
+            </div>
+
+            <div>
+                <label className="text-sm font-medium block mb-1">Shop colour</label>
+                <div className="flex flex-wrap gap-2">
+                    {SHOP_THEMES.map((t) => (
+                        <button
+                            key={t.key}
+                            type="button"
+                            onClick={() => setTheme(t.key)}
+                            aria-pressed={theme === t.key}
+                            aria-label={t.label}
+                            title={t.label}
+                            className="w-9 h-9 rounded-full border-2"
+                            style={{ background: t.accent, borderColor: theme === t.key ? '#101540' : 'transparent', boxShadow: theme === t.key ? '0 0 0 2px #fff inset' : 'none' }}
+                        />
+                    ))}
+                </div>
+                <p className="text-xs text-muted mt-1">The main colour of your shop page. Add product photos on the Products page — they show on the shop automatically.</p>
             </div>
 
             {message && <p className="text-sm text-brand-dark">{message}</p>}

@@ -4,10 +4,35 @@ import { supabase } from '../lib/supabase'
 import { normalizePhone, whatsappLink } from '../lib/whatsapp'
 import {
     cartKey, cartTotal, cartCount, isAvailable, isListable, priceRange,
-    productAvailable, orderLink, reconcileCart,
+    productAvailable, orderLink, reconcileCart, getTheme,
 } from '../lib/shop'
 
 const money = (n) => `UGX ${Math.round(Number(n) || 0).toLocaleString('en-US')}`
+const FONT_HREF = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,500;12..96,700;12..96,800&display=swap'
+
+// Look of the public shop: a bold colour block, photo-first tiles, and price stickers
+// like the ones on a market stall. It is deliberately different from the StockTracer app.
+const CSS = `
+.shop-root { --ink:#101540; --bg:#EEF0F7; --muted:#5B6085; font-family:'Bricolage Grotesque', system-ui, -apple-system, 'Segoe UI', sans-serif; color:var(--ink); background:var(--bg); min-height:100vh; }
+.shop-root button, .shop-root input, .shop-root select { font-family:inherit; }
+.shop-root :focus-visible { outline:3px solid var(--accent); outline-offset:2px; }
+.shop-hero { background:var(--accent); color:var(--on); }
+.shop-pill { background:color-mix(in srgb, var(--on) 16%, transparent); color:var(--on); }
+.shop-pill-solid { background:var(--on); color:var(--accent); }
+.shop-sticker { background:var(--accent); color:var(--on); transform:rotate(-3deg); }
+.shop-sticker-out { background:var(--ink); color:#fff; transform:rotate(-3deg); }
+.shop-btn { background:var(--accent); color:var(--on); }
+.shop-btn:disabled { background:#C9CCE0; color:#fff; }
+.shop-tile-empty { background:color-mix(in srgb, var(--accent) 14%, white); color:color-mix(in srgb, var(--accent) 55%, var(--ink)); }
+.shop-chip { background:#fff; color:var(--ink); }
+.shop-chip[aria-pressed="true"] { background:var(--ink); color:#fff; }
+.shop-variant { background:#fff; border:2px solid #D9DCEC; color:var(--ink); }
+.shop-variant[aria-pressed="true"] { border-color:var(--ink); background:var(--ink); color:#fff; }
+.shop-variant:disabled { opacity:.45; text-decoration:line-through; }
+.shop-sheet-in { animation:shop-sheet .22s ease-out; }
+@keyframes shop-sheet { from { transform:translateY(28px); opacity:0; } to { transform:none; opacity:1; } }
+@media (prefers-reduced-motion: reduce) { .shop-sheet-in { animation:none; } }
+`
 
 // Public shop — opened by customers, NOT signed in. It only talks to the
 // public_shop() database function, which returns the safe, public part of the catalogue.
@@ -21,6 +46,7 @@ export default function Shop() {
     const [category, setCategory] = useState('All')
     const [cart, setCart] = useState(() => readCart(slug))
     const [cartOpen, setCartOpen] = useState(false)
+    const [openProduct, setOpenProduct] = useState(null)
     const [customerName, setCustomerName] = useState('')
     const [note, setNote] = useState('')
 
@@ -36,6 +62,16 @@ export default function Shop() {
         return () => { alive = false }
     }, [slug])
 
+    // The shop's own typeface, loaded only on this page.
+    useEffect(() => {
+        if (document.querySelector('link[data-shop-font]')) return
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = FONT_HREF
+        link.setAttribute('data-shop-font', '1')
+        document.head.appendChild(link)
+    }, [])
+
     useEffect(() => {
         if (!shop?.name) return
         const before = document.title
@@ -45,10 +81,7 @@ export default function Shop() {
 
     useEffect(() => { writeCart(slug, cart) }, [slug, cart])
 
-    const products = useMemo(
-        () => (shop?.products || []).filter(isListable),
-        [shop]
-    )
+    const products = useMemo(() => (shop?.products || []).filter(isListable), [shop])
 
     const categories = useMemo(() => {
         const set = new Set(products.map((p) => p.category || 'Other'))
@@ -73,6 +106,7 @@ export default function Shop() {
                 name: product.name,
                 variantName: variant?.name || null,
                 price: Number(variant ? variant.price : product.price),
+                image: product.image_url || null,
                 qty: 1,
             }]
         })
@@ -84,23 +118,28 @@ export default function Shop() {
             .filter((l) => l.qty > 0))
     }
 
+    const theme = getTheme(shop?.theme)
+    const themeVars = { '--accent': theme.accent, '--on': theme.on }
+
     if (shop === undefined) {
         return (
-            <div className="min-h-screen flex items-center justify-center">
-                <div className="w-8 h-8 rounded-full border-2 border-line border-t-brand-dark animate-spin" />
+            <div className="shop-root flex items-center justify-center" style={themeVars}>
+                <style>{CSS}</style>
+                <div className="w-9 h-9 rounded-full border-[3px] border-[#D9DCEC] border-t-[var(--accent)] animate-spin" />
             </div>
         )
     }
 
     if (shop === null) {
         return (
-            <div className="min-h-screen flex items-center justify-center px-4 bg-paper">
-                <div className="max-w-sm text-center space-y-2">
-                    <h1 className="font-display text-lg font-semibold">Shop not found</h1>
-                    <p className="text-sm text-muted">
+            <div className="shop-root flex items-center justify-center px-6" style={themeVars}>
+                <style>{CSS}</style>
+                <div className="max-w-sm text-center">
+                    <h1 className="text-3xl font-extrabold tracking-tight">This shop isn’t open</h1>
+                    <p className="mt-2 text-[var(--muted)]">
                         {loadError
-                            ? `We couldn't load this shop (${loadError}). Check your internet and try again.`
-                            : 'This shop link is not active. Please check the link with the shop.'}
+                            ? `We couldn’t load it (${loadError}). Check your internet connection and try again.`
+                            : 'The link may be wrong or the shop may be switched off. Ask the shop for its current link.'}
                     </p>
                 </div>
             </div>
@@ -111,48 +150,51 @@ export default function Shop() {
     const phoneDigits = normalizePhone(shop.phone, shop.country_code || undefined)
 
     return (
-        <div className="min-h-screen bg-paper pb-28">
-            {/* Header */}
-            <header className="bg-brand-dark text-white">
-                <div className="max-w-5xl mx-auto px-4 py-6">
-                    <h1 className="font-display text-2xl font-semibold">{shop.name}</h1>
-                    {shop.tagline && <p className="text-sm text-white/80 mt-0.5">{shop.tagline}</p>}
-                    {shop.location && <p className="text-sm text-white/80 mt-2">📍 {shop.location}</p>}
-                    {(phoneDigits || shop.social_handle) && (
-                        <div className="flex flex-wrap gap-2 mt-4">
-                            {phoneDigits && (
-                                <>
-                                    <a href={`tel:+${phoneDigits}`} className="text-sm font-medium bg-white/15 hover:bg-white/25 rounded-md px-3 py-1.5">📞 Call</a>
-                                    <a href={whatsappLink(shop.phone, `Hello ${shop.name}`, shop.country_code || undefined)} target="_blank" rel="noopener noreferrer"
-                                        className="text-sm font-medium bg-[#128C7E] hover:bg-[#0f776b] rounded-md px-3 py-1.5">WhatsApp us</a>
-                                </>
-                            )}
-                            {shop.social_handle && (
-                                <span className="text-sm bg-white/15 rounded-md px-3 py-1.5">{shop.social_platform ? `${shop.social_platform}: ` : ''}{shop.social_handle}</span>
-                            )}
-                        </div>
-                    )}
+        <div className="shop-root pb-32" style={themeVars}>
+            <style>{CSS}</style>
+
+            {/* Hero */}
+            <header className="shop-hero rounded-b-[2rem]">
+                <div className="max-w-5xl mx-auto px-5 pt-10 pb-12 md:pt-16 md:pb-16">
+                    <h1 className="font-extrabold leading-[0.92] tracking-tight break-words text-[clamp(2.6rem,11.5vw,5.75rem)]">
+                        {shop.name}
+                    </h1>
+                    {shop.tagline && <p className="mt-4 text-lg md:text-xl max-w-xl opacity-90">{shop.tagline}</p>}
+                    <div className="flex flex-wrap gap-2 mt-7 text-sm font-medium">
+                        {shop.location && <span className="shop-pill rounded-full px-4 py-2">📍 {shop.location}</span>}
+                        {phoneDigits && (
+                            <>
+                                <a href={`tel:+${phoneDigits}`} className="shop-pill rounded-full px-4 py-2">📞 Call</a>
+                                <a href={whatsappLink(shop.phone, `Hello ${shop.name}`, shop.country_code || undefined)} target="_blank" rel="noopener noreferrer"
+                                    className="shop-pill-solid rounded-full px-4 py-2 font-bold">WhatsApp us</a>
+                            </>
+                        )}
+                        {shop.social_handle && (
+                            <span className="shop-pill rounded-full px-4 py-2">{shop.social_platform ? `${shop.social_platform} ` : ''}{shop.social_handle}</span>
+                        )}
+                    </div>
                 </div>
             </header>
 
-            <main className="max-w-5xl mx-auto px-4 py-4 space-y-4">
-                {/* Search + categories */}
-                <div className="space-y-3 sticky top-0 bg-paper py-2 z-10">
+            {/* Search + categories */}
+            <div className="sticky top-0 z-20 backdrop-blur bg-[color-mix(in_srgb,var(--bg)_97%,transparent)]">
+                <div className="max-w-5xl mx-auto px-5 pt-4 pb-3 space-y-3">
                     <input
-                        className="input"
+                        className="w-full rounded-full bg-white px-5 py-3 text-base placeholder:text-[var(--muted)] border-0 shadow-[0_1px_0_#D9DCEC]"
                         type="search"
-                        placeholder="Search products…"
+                        aria-label="Search products"
+                        placeholder="Search products"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                     />
                     {categories.length > 2 && (
-                        <div className="flex gap-2 overflow-x-auto pb-1">
+                        <div className="flex gap-2 overflow-x-auto -mx-5 px-5 pb-1">
                             {categories.map((c) => (
                                 <button
                                     key={c}
+                                    aria-pressed={category === c}
                                     onClick={() => setCategory(c)}
-                                    className={`text-sm whitespace-nowrap rounded-full px-3 py-1 border ${category === c ? 'bg-brand-dark text-white border-brand-dark' : 'bg-paper-raised text-ink border-line'
-                                        }`}
+                                    className="shop-chip text-sm font-medium whitespace-nowrap rounded-full px-4 py-1.5"
                                 >
                                     {c}
                                 </button>
@@ -160,31 +202,49 @@ export default function Shop() {
                         </div>
                     )}
                 </div>
+            </div>
 
-                {/* Products */}
+            <main className="max-w-5xl mx-auto px-5 pt-4">
                 {shown.length === 0 ? (
-                    <p className="text-sm text-muted text-center py-12">
-                        {products.length === 0 ? 'No products listed yet. Please check back soon.' : 'No products match your search.'}
-                    </p>
+                    <div className="text-center py-20">
+                        <p className="text-xl font-bold">{products.length === 0 ? 'Nothing here yet' : 'No matches'}</p>
+                        <p className="text-[var(--muted)] mt-1">
+                            {products.length === 0 ? 'This shop hasn’t listed products yet. Check back soon.' : 'Try another word, or pick a different category.'}
+                        </p>
+                    </div>
                 ) : (
-                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-                        {shown.map((p) => <ProductCard key={p.id} product={p} onAdd={addToCart} />)}
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-3 md:gap-x-5 gap-y-8">
+                        {shown.map((p) => (
+                            <ProductTile key={p.id} product={p} onOpen={setOpenProduct} onAdd={addToCart} />
+                        ))}
                     </div>
                 )}
 
-                <p className="text-xs text-muted text-center pt-6">
-                    Prices and availability are live from the shop. Orders are confirmed on WhatsApp.
+                <p className="text-sm text-[var(--muted)] text-center pt-14 pb-2">
+                    Prices and stock are live from the shop. The shop confirms every order on WhatsApp.
                 </p>
+                <p className="text-xs text-[var(--muted)] text-center opacity-70">Made with StockTracer</p>
             </main>
 
-            {/* Cart bar */}
+            {/* Order bar */}
             {count > 0 && (
-                <div className="fixed bottom-0 inset-x-0 p-3 bg-paper-raised border-t border-line z-20">
-                    <button onClick={() => setCartOpen(true)} className="btn-primary w-full flex items-center justify-between">
-                        <span>🛒 View order ({count})</span>
+                <div className="fixed bottom-0 inset-x-0 z-30 p-3">
+                    <button
+                        onClick={() => setCartOpen(true)}
+                        className="shop-btn max-w-5xl mx-auto w-full rounded-full px-6 py-4 flex items-center justify-between text-base font-bold shadow-[0_8px_24px_rgba(16,21,64,.28)]"
+                    >
+                        <span>View order ({count})</span>
                         <span>{money(cartTotal(cart))}</span>
                     </button>
                 </div>
+            )}
+
+            {openProduct && (
+                <ProductSheet
+                    product={openProduct}
+                    onAdd={addToCart}
+                    onClose={() => setOpenProduct(null)}
+                />
             )}
 
             {cartOpen && (
@@ -204,102 +264,217 @@ export default function Shop() {
     )
 }
 
-function ProductCard({ product, onAdd }) {
+// What the tile's sticker says, and what stock state to show.
+function tileInfo(product) {
+    const range = priceRange(product)
     const available = productAvailable(product)
+    let low = false
+    if (available) {
+        const statuses = product.has_variants ? (product.variants || []).filter((v) => isAvailable(v.status)).map((v) => v.status) : [product.status]
+        low = statuses.length > 0 && statuses.every((s) => s === 'low_stock')
+    }
+    let price = '—'
+    if (range) price = range.min === range.max ? money(range.min) : `From ${money(range.min)}`
+    return { price, available, low }
+}
+
+function Photo({ product, className = '', soldOut = false }) {
+    if (product.image_url) {
+        return (
+            <img
+                src={product.image_url}
+                alt={product.name}
+                loading="lazy"
+                decoding="async"
+                className={`w-full h-full object-cover ${className}`}
+                style={soldOut ? { filter: 'grayscale(1)', opacity: 0.5 } : undefined}
+            />
+        )
+    }
+    return (
+        <div className={`shop-tile-empty w-full h-full flex items-center justify-center font-extrabold text-6xl select-none ${className}`} aria-hidden="true">
+            {product.name.trim().charAt(0).toUpperCase()}
+        </div>
+    )
+}
+
+function ProductTile({ product, onOpen, onAdd }) {
+    const { price, available, low } = tileInfo(product)
+    const quickAdd = available && !product.has_variants
+
+    return (
+        <article>
+            <div className="relative">
+                <button
+                    onClick={() => onOpen(product)}
+                    aria-label={`View ${product.name}`}
+                    className="block w-full aspect-square rounded-[22px] overflow-hidden bg-white"
+                >
+                    <Photo product={product} soldOut={!available} />
+                </button>
+                <span
+                    className={`${available ? 'shop-sticker' : 'shop-sticker-out'} absolute -bottom-3 left-3 rounded-lg px-3 py-1 text-sm font-extrabold shadow-[0_2px_0_rgba(16,21,64,.18)]`}
+                    aria-label={available ? `Price ${price}` : 'Sold out'}
+                >
+                    {available ? price : 'Sold out'}
+                </span>
+                {quickAdd && (
+                    <button
+                        onClick={() => onAdd(product, null)}
+                        aria-label={`Add ${product.name} to order`}
+                        className="shop-btn absolute bottom-2 right-2 w-11 h-11 rounded-full text-2xl font-bold leading-none shadow-[0_4px_12px_rgba(16,21,64,.25)]"
+                    >
+                        +
+                    </button>
+                )}
+            </div>
+            <button onClick={() => onOpen(product)} className="text-left mt-6 w-full">
+                <h3 className="font-bold leading-snug">{product.name}</h3>
+                {product.category && <p className="text-sm text-[var(--muted)]">{product.category}</p>}
+                {low && <p className="text-sm font-semibold text-[#C2410C]">Few left</p>}
+            </button>
+        </article>
+    )
+}
+
+// Closes on Escape and stops the page behind from scrolling while a sheet is open.
+function useSheet(onClose) {
+    useEffect(() => {
+        const onKey = (e) => { if (e.key === 'Escape') onClose() }
+        document.addEventListener('keydown', onKey)
+        const before = document.body.style.overflow
+        document.body.style.overflow = 'hidden'
+        return () => {
+            document.removeEventListener('keydown', onKey)
+            document.body.style.overflow = before
+        }
+    }, [onClose])
+}
+
+function ProductSheet({ product, onAdd, onClose }) {
+    useSheet(onClose)
+    const { available, low } = tileInfo(product)
     const firstFree = (product.variants || []).find((v) => isAvailable(v.status))
     const [variantId, setVariantId] = useState(firstFree?.id || '')
     const [added, setAdded] = useState(false)
 
     const variant = product.has_variants ? (product.variants || []).find((v) => v.id === variantId) : null
-    const range = priceRange(product)
-    const status = product.has_variants ? (variant?.status || (available ? 'in_stock' : 'out_of_stock')) : product.status
-    const price = variant ? Number(variant.price) : null
+    const price = product.has_variants ? (variant ? money(variant.price) : tileInfo(product).price) : money(product.price)
+    const selectedOk = product.has_variants ? !!variant && isAvailable(variant.status) : available
+    const selectedLow = product.has_variants ? variant?.status === 'low_stock' : low
 
     function add() {
-        if (product.has_variants && !variant) return
+        if (!selectedOk) return
         onAdd(product, variant)
         setAdded(true)
-        setTimeout(() => setAdded(false), 1200)
+        setTimeout(() => setAdded(false), 1800)
     }
 
     return (
-        <div className={`card p-3 flex flex-col ${available ? '' : 'opacity-60'}`}>
-            <div className="aspect-[4/3] rounded-md bg-brand-light flex items-center justify-center text-brand-dark font-display text-3xl font-semibold mb-2 select-none">
-                {product.name.trim().charAt(0).toUpperCase()}
-            </div>
-            {product.category && <div className="text-[11px] uppercase tracking-wide text-muted">{product.category}</div>}
-            <div className="text-sm font-medium leading-snug">{product.name}</div>
-
-            <div className="font-mono text-sm font-semibold text-brand-dark mt-1">
-                {price != null ? money(price)
-                    : range ? (range.min === range.max ? money(range.min) : `From ${money(range.min)}`)
-                        : '—'}
-            </div>
-            <StockBadge status={status} />
-
-            {product.has_variants && available && (
-                <select className="input mt-2 !py-1.5 text-sm" value={variantId} onChange={(e) => setVariantId(e.target.value)}>
-                    {(product.variants || []).map((v) => (
-                        <option key={v.id} value={v.id} disabled={!isAvailable(v.status)}>
-                            {v.name}{isAvailable(v.status) ? '' : ' (out of stock)'}
-                        </option>
-                    ))}
-                </select>
-            )}
-
-            <button
-                onClick={add}
-                disabled={!available || (product.has_variants && !isAvailable(variant?.status))}
-                className="btn-primary w-full mt-auto !py-1.5 text-sm"
-                style={{ marginTop: '0.6rem' }}
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={product.name}
+            className="fixed inset-0 z-40 flex items-end md:items-center justify-center bg-[rgba(16,21,64,.55)]"
+            onClick={onClose}
+        >
+            <div
+                className="shop-sheet-in bg-white w-full md:max-w-3xl md:grid md:grid-cols-2 rounded-t-[28px] md:rounded-[28px] overflow-hidden max-h-[92vh] overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
             >
-                {!available ? 'Out of stock' : added ? '✓ Added' : 'Add to order'}
-            </button>
+                <div className="relative aspect-[5/4] md:aspect-auto md:min-h-[24rem] bg-white">
+                    <Photo product={product} soldOut={!available} />
+                    <button onClick={onClose} aria-label="Close" className="absolute top-3 right-3 w-10 h-10 rounded-full bg-white/90 text-2xl leading-none shadow">×</button>
+                </div>
+                <div className="p-5 md:p-7 flex flex-col gap-4">
+                    <div>
+                        <h2 className="text-2xl md:text-3xl font-extrabold leading-tight tracking-tight">{product.name}</h2>
+                        {product.category && <p className="text-[var(--muted)]">{product.category}</p>}
+                    </div>
+
+                    <p className="text-3xl font-extrabold">{available ? price : 'Sold out'}</p>
+
+                    {product.has_variants && available && (
+                        <div>
+                            <p className="text-sm font-medium mb-2">Choose a type</p>
+                            <div className="flex flex-wrap gap-2">
+                                {(product.variants || []).map((v) => (
+                                    <button
+                                        key={v.id}
+                                        aria-pressed={variantId === v.id}
+                                        disabled={!isAvailable(v.status)}
+                                        onClick={() => setVariantId(v.id)}
+                                        className="shop-variant rounded-full px-4 py-2 text-sm font-semibold"
+                                    >
+                                        {v.name}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    <p className="text-sm font-medium">
+                        {!selectedOk ? <span className="text-[#B42318]">Out of stock</span>
+                            : selectedLow ? <span className="text-[#C2410C]">Few left</span>
+                                : <span className="text-[#0F7A43]">In stock</span>}
+                    </p>
+
+                    <button onClick={add} disabled={!selectedOk} className="shop-btn rounded-full py-4 text-base font-bold mt-auto">
+                        {!selectedOk ? 'Out of stock' : added ? '✓ Added to your order' : 'Add to order'}
+                    </button>
+                </div>
+            </div>
         </div>
     )
 }
 
-function StockBadge({ status }) {
-    if (status === 'out_of_stock') return <span className="text-xs text-brick mt-0.5">Out of stock</span>
-    if (status === 'low_stock') return <span className="text-xs text-amber mt-0.5">● Few left</span>
-    return <span className="text-xs text-brand mt-0.5">● In stock</span>
-}
-
 function CartSheet({ shop, cart, customerName, setCustomerName, note, setNote, changeQty, clear, onClose }) {
+    useSheet(onClose)
     const canOrder = !!normalizePhone(shop.phone, shop.country_code || undefined)
     return (
-        <div className="fixed inset-0 bg-black/40 z-30 flex items-end md:items-center justify-center" onClick={onClose}>
-            <div className="bg-paper-raised w-full md:max-w-md rounded-t-lg md:rounded-lg p-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-                <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-display font-semibold">Your order</h2>
-                    <button onClick={onClose} className="text-muted text-xl leading-none px-2" aria-label="Close">×</button>
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Your order"
+            className="fixed inset-0 z-40 flex items-end md:items-center justify-center bg-[rgba(16,21,64,.55)]"
+            onClick={onClose}
+        >
+            <div className="shop-sheet-in bg-white w-full md:max-w-md rounded-t-[28px] md:rounded-[28px] p-5 max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between mb-2">
+                    <h2 className="text-2xl font-extrabold tracking-tight">Your order</h2>
+                    <button onClick={onClose} aria-label="Close" className="w-10 h-10 rounded-full bg-[var(--bg)] text-2xl leading-none">×</button>
                 </div>
 
-                <div className="divide-y divide-line">
+                <div className="divide-y divide-[#E6E8F2]">
                     {cart.map((l) => (
-                        <div key={l.key} className="py-2 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                                <div className="text-sm font-medium">{l.name}</div>
-                                {l.variantName && <div className="text-xs text-muted">{l.variantName}</div>}
-                                <div className="text-xs text-muted">{money(l.price)} each</div>
+                        <div key={l.key} className="py-3 flex items-center gap-3">
+                            <div className="w-14 h-14 rounded-xl overflow-hidden bg-[var(--bg)] shrink-0">
+                                {l.image
+                                    ? <img src={l.image} alt="" className="w-full h-full object-cover" />
+                                    : <div className="shop-tile-empty w-full h-full flex items-center justify-center font-extrabold text-xl">{l.name.trim().charAt(0).toUpperCase()}</div>}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <div className="font-bold leading-snug">{l.name}</div>
+                                {l.variantName && <div className="text-sm text-[var(--muted)]">{l.variantName}</div>}
+                                <div className="text-sm text-[var(--muted)]">{money(l.price)} each</div>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
-                                <button onClick={() => changeQty(l.key, -1)} className="btn-secondary !px-2.5 !py-1" aria-label="Less">−</button>
-                                <span className="w-6 text-center text-sm font-mono">{l.qty}</span>
-                                <button onClick={() => changeQty(l.key, 1)} className="btn-secondary !px-2.5 !py-1" aria-label="More">+</button>
+                                <button onClick={() => changeQty(l.key, -1)} className="w-9 h-9 rounded-full bg-[var(--bg)] text-xl leading-none" aria-label={`Less ${l.name}`}>−</button>
+                                <span className="w-5 text-center font-bold">{l.qty}</span>
+                                <button onClick={() => changeQty(l.key, 1)} className="w-9 h-9 rounded-full bg-[var(--bg)] text-xl leading-none" aria-label={`More ${l.name}`}>+</button>
                             </div>
                         </div>
                     ))}
                 </div>
 
-                <div className="flex items-center justify-between py-3 border-t border-line mt-1">
-                    <span className="font-semibold">Total</span>
-                    <span className="font-mono font-semibold text-brand-dark">{money(cartTotal(cart))}</span>
+                <div className="flex items-center justify-between py-4 border-t-2 border-[var(--ink)] mt-1">
+                    <span className="text-lg font-bold">Total</span>
+                    <span className="text-2xl font-extrabold">{money(cartTotal(cart))}</span>
                 </div>
 
                 <div className="space-y-2">
-                    <input className="input" placeholder="Your name (optional)" maxLength={60} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
-                    <input className="input" placeholder="Note, e.g. colour or delivery (optional)" maxLength={160} value={note} onChange={(e) => setNote(e.target.value)} />
+                    <input className="w-full rounded-xl bg-[var(--bg)] px-4 py-3 text-base" placeholder="Your name (optional)" maxLength={60} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
+                    <input className="w-full rounded-xl bg-[var(--bg)] px-4 py-3 text-base" placeholder="Note, e.g. colour or delivery (optional)" maxLength={160} value={note} onChange={(e) => setNote(e.target.value)} />
                 </div>
 
                 {canOrder ? (
@@ -307,15 +482,15 @@ function CartSheet({ shop, cart, customerName, setCustomerName, note, setNote, c
                         href={orderLink({ shop, lines: cart, customerName, note })}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="mt-3 w-full inline-flex justify-center items-center gap-2 rounded-md bg-[#128C7E] text-white font-semibold text-sm py-2.5"
+                        className="mt-4 w-full inline-flex justify-center items-center rounded-full bg-[#128C7E] text-white font-bold py-4"
                     >
                         Send order on WhatsApp
                     </a>
                 ) : (
-                    <p className="text-sm text-brick mt-3">This shop hasn’t added a WhatsApp number yet, so orders can’t be sent from here.</p>
+                    <p className="text-sm text-[#B42318] mt-4">This shop hasn’t added a WhatsApp number yet, so orders can’t be sent from here.</p>
                 )}
-                <p className="text-xs text-muted mt-2 text-center">The shop will confirm availability and arrange payment and pickup/delivery with you.</p>
-                <button onClick={clear} className="text-xs text-muted underline mt-2 block mx-auto">Clear order</button>
+                <p className="text-sm text-[var(--muted)] mt-3 text-center">The shop will confirm availability, then arrange payment and pickup or delivery with you.</p>
+                <button onClick={clear} className="text-sm text-[var(--muted)] underline mt-3 block mx-auto">Clear order</button>
             </div>
         </div>
     )
