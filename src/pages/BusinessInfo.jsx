@@ -3,6 +3,8 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import BusinessTypePicker from '../components/BusinessTypePicker'
 import { getProfile, servicesEnabled } from '../lib/businessTypes'
+import { slugify, isValidSlug, shopUrl, SLUG_HELP } from '../lib/shop'
+import { whatsappLink } from '../lib/whatsapp'
 
 const SOCIAL_PLATFORMS = ['TikTok', 'Instagram', 'Facebook', 'X (Twitter)']
 
@@ -121,6 +123,8 @@ export default function BusinessInfo() {
                 </button>
             </form>
 
+            <ShopCard />
+
             <SetupCard />
         </div>
     )
@@ -183,6 +187,99 @@ function SetupCard() {
             {message && <p className="text-sm text-brand-dark">{message}</p>}
             {error && <p className="text-sm text-brick">{error}</p>}
             <button type="submit" disabled={saving} className="btn-primary w-full">{saving ? 'Saving…' : 'Save setup'}</button>
+        </form>
+    )
+}
+// The public online shop: turn it on, pick the web address, share the link / QR.
+function ShopCard() {
+    const { business, setBusiness } = useAuth()
+    const [enabled, setEnabled] = useState(!!business?.shop_enabled)
+    const [slug, setSlug] = useState(business?.shop_slug || slugify(business?.name))
+    const [saving, setSaving] = useState(false)
+    const [message, setMessage] = useState('')
+    const [error, setError] = useState('')
+    const [copied, setCopied] = useState(false)
+
+    const savedSlug = business?.shop_slug
+    const live = !!business?.shop_enabled && !!savedSlug
+    const link = savedSlug ? shopUrl(window.location.origin, savedSlug) : ''
+
+    async function save(e) {
+        e.preventDefault()
+        setError('')
+        const clean = slugify(slug)
+        if (enabled && !isValidSlug(clean)) return setError(`Shop address must be ${SLUG_HELP}.`)
+        setSaving(true)
+        const updates = { shop_enabled: enabled, shop_slug: isValidSlug(clean) ? clean : (business.shop_slug || null) }
+        const { error: err } = await supabase.from('businesses').update(updates).eq('id', business.id)
+        setSaving(false)
+        if (err) {
+            return setError(err.code === '23505' ? 'That shop address is already taken — try another.' : err.message)
+        }
+        setSlug(updates.shop_slug || clean)
+        setBusiness((prev) => (prev ? { ...prev, ...updates } : prev))
+        setMessage(enabled ? 'Saved — your shop is live.' : 'Saved — your shop is switched off.')
+        setTimeout(() => setMessage(''), 3000)
+    }
+
+    async function copy() {
+        try {
+            await navigator.clipboard.writeText(link)
+            setCopied(true)
+            setTimeout(() => setCopied(false), 1500)
+        } catch { window.prompt('Copy your shop link:', link) }
+    }
+
+    return (
+        <form onSubmit={save} className="card p-4 space-y-4">
+            <div>
+                <h2 className="font-display text-sm font-semibold">Online shop</h2>
+                <p className="text-xs text-muted">
+                    A public page where customers see your products, live prices and what is in stock, and send you their order on WhatsApp.
+                    Cost price, profit and exact quantities are never shown.
+                </p>
+            </div>
+
+            <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" className="w-4 h-4 mt-0.5" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+                <span>Turn my online shop on</span>
+            </label>
+
+            <div>
+                <label className="text-sm font-medium block mb-1">Shop address</label>
+                <div className="flex items-center gap-1 text-sm">
+                    <span className="text-muted whitespace-nowrap">{window.location.host}/shop/</span>
+                    <input className="input flex-1" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder="fredmatic-shop" />
+                </div>
+                <p className="text-xs text-muted mt-1">{SLUG_HELP}. Customers order on the WhatsApp number in Business info above.</p>
+            </div>
+
+            {message && <p className="text-sm text-brand-dark">{message}</p>}
+            {error && <p className="text-sm text-brick">{error}</p>}
+
+            <button type="submit" disabled={saving} className="btn-primary w-full">{saving ? 'Saving…' : 'Save shop settings'}</button>
+
+            {live && (
+                <div className="border-t border-line pt-4 space-y-3">
+                    <p className="text-sm font-medium">Your shop is live</p>
+                    <p className="text-xs font-mono break-all text-brand-dark">{link}</p>
+                    <div className="flex flex-wrap gap-2">
+                        <button type="button" onClick={copy} className="btn-secondary !py-1.5 text-sm">{copied ? 'Copied ✓' : 'Copy link'}</button>
+                        <a href={link} target="_blank" rel="noopener noreferrer" className="btn-secondary !py-1.5 text-sm">Open shop</a>
+                        <a href={whatsappLink('', `Shop online with us 👉 ${link}`)} target="_blank" rel="noopener noreferrer" className="btn-secondary !py-1.5 text-sm">Share on WhatsApp</a>
+                    </div>
+                    <div>
+                        <img
+                            src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(link)}`}
+                            alt="QR code for your shop link"
+                            width={180}
+                            height={180}
+                            className="border border-line rounded-md bg-white"
+                        />
+                        <p className="text-xs text-muted mt-1">Print this QR and stick it at your shop front — people scan it to open your shop.</p>
+                    </div>
+                </div>
+            )}
         </form>
     )
 }

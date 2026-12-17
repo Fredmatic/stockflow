@@ -14,6 +14,7 @@ const Dashboard = lazy(() => import('./pages/Dashboard'))
 const Products = lazy(() => import('./pages/Products'))
 const StockIn = lazy(() => import('./pages/StockIn'))
 const Sell = lazy(() => import('./pages/Sell'))
+const Shop = lazy(() => import('./pages/Shop'))
 const Sales = lazy(() => import('./pages/Sales'))
 const Customers = lazy(() => import('./pages/Customers'))
 const Services = lazy(() => import('./pages/Services'))
@@ -54,7 +55,7 @@ function Gate({ children }) {
   }
 
   // Public pages — always accessible
-  if (PUBLIC_PATHS.includes(location.pathname)) return children
+  if (PUBLIC_PATHS.includes(location.pathname) || location.pathname.startsWith('/shop/')) return children
 
   // Protected area below — must be signed in
   if (!session) return <Navigate to="/" replace />
@@ -129,36 +130,37 @@ export default function App() {
       <AuthProvider>
         <BrowserRouter>
           <Suspense fallback={<BlankLoader />}>
-          <Gate>
-            <Routes>
-              {/* Public routes */}
-              <Route path="/" element={<PublicOrApp />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/signup" element={<Signup />} />
-              <Route path="/reset-password" element={<ResetPassword />} />
+            <Gate>
+              <Routes>
+                {/* Public routes */}
+                <Route path="/" element={<PublicOrApp />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/signup" element={<Signup />} />
+                <Route path="/reset-password" element={<ResetPassword />} />
+                <Route path="/shop/:slug" element={<Shop />} />
 
-              {/* Protected app routes */}
-              <Route element={<Layout />}>
-                <Route path="/reminders" element={<Restricted path="/reminders"><Reminders /></Restricted>} />
-                <Route path="/dashboard" element={<Dashboard />} />
-                <Route path="/products" element={<Restricted path="/products"><Products /></Restricted>} />
-                <Route path="/stock-in" element={<Restricted path="/stock-in"><StockIn /></Restricted>} />
-                <Route path="/sell" element={<Restricted path="/sell"><Sell /></Restricted>} />
-                <Route path="/sales" element={<Restricted path="/sales"><Sales /></Restricted>} />
-                <Route path="/customers" element={<Restricted path="/customers"><Customers /></Restricted>} />
-                <Route path="/services" element={<Restricted path="/services"><Services /></Restricted>} />
-                <Route path="/lenders" element={<Restricted path="/lenders"><Lenders /></Restricted>} />
-                <Route path="/expenses" element={<Restricted path="/expenses"><Expenses /></Restricted>} />
-                <Route path="/spending" element={<Restricted path="/spending"><Spending /></Restricted>} />
-                <Route path="/staff" element={<Restricted path="/staff"><Staff /></Restricted>} />
-                <Route path="/reports" element={<Restricted path="/reports"><Reports /></Restricted>} />
-                <Route path="/business-info" element={<Restricted path="/business-info"><BusinessInfo /></Restricted>} />
-                <Route path="/businesses" element={<Restricted path="/businesses"><Businesses /></Restricted>} />
-                <Route path="/stock-count" element={<Restricted path="/stock-count"><StockCount /></Restricted>} />
-                <Route path="*" element={<Navigate to="/dashboard" replace />} />
-              </Route>
-            </Routes>
-          </Gate>
+                {/* Protected app routes */}
+                <Route element={<Layout />}>
+                  <Route path="/reminders" element={<Restricted path="/reminders"><Reminders /></Restricted>} />
+                  <Route path="/dashboard" element={<Dashboard />} />
+                  <Route path="/products" element={<Restricted path="/products"><Products /></Restricted>} />
+                  <Route path="/stock-in" element={<Restricted path="/stock-in"><StockIn /></Restricted>} />
+                  <Route path="/sell" element={<Restricted path="/sell"><Sell /></Restricted>} />
+                  <Route path="/sales" element={<Restricted path="/sales"><Sales /></Restricted>} />
+                  <Route path="/customers" element={<Restricted path="/customers"><Customers /></Restricted>} />
+                  <Route path="/services" element={<Restricted path="/services"><Services /></Restricted>} />
+                  <Route path="/lenders" element={<Restricted path="/lenders"><Lenders /></Restricted>} />
+                  <Route path="/expenses" element={<Restricted path="/expenses"><Expenses /></Restricted>} />
+                  <Route path="/spending" element={<Restricted path="/spending"><Spending /></Restricted>} />
+                  <Route path="/staff" element={<Restricted path="/staff"><Staff /></Restricted>} />
+                  <Route path="/reports" element={<Restricted path="/reports"><Reports /></Restricted>} />
+                  <Route path="/business-info" element={<Restricted path="/business-info"><BusinessInfo /></Restricted>} />
+                  <Route path="/businesses" element={<Restricted path="/businesses"><Businesses /></Restricted>} />
+                  <Route path="/stock-count" element={<Restricted path="/stock-count"><StockCount /></Restricted>} />
+                  <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                </Route>
+              </Routes>
+            </Gate>
           </Suspense>
         </BrowserRouter>
       </AuthProvider>
