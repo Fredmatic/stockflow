@@ -186,8 +186,10 @@ export function directionsLink(shop) {
 }
 
 /** Map link for a GPS position, used by "Use my current location". */
-export const coordsMapUrl = (lat, lng) =>
-  `https://www.google.com/maps?q=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}`
+export const coordsMapUrl = (lat, lng, label = '') => {
+  const name = String(label || '').replace(/[()]/g, '').trim()
+  return `https://www.google.com/maps?q=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}${name ? `(${encodeURIComponent(name)})` : ''}`
+}
 
 // ── Install as an app ───────────────────────────────────────────────────────
 

@@ -128,6 +128,7 @@ describe('location', () => {
   })
   it('builds a link from GPS coordinates', () => {
     expect(coordsMapUrl(0.3476, 32.5825)).toBe('https://www.google.com/maps?q=0.347600,32.582500')
+    expect(coordsMapUrl(0.3476, 32.5825, 'Fredmatic Shop')).toBe('https://www.google.com/maps?q=0.347600,32.582500(Fredmatic%20Shop)')
   })
 })
 

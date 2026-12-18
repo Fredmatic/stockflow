@@ -232,7 +232,7 @@ function ShopCard() {
         if (!navigator.geolocation) return setError('This phone can’t share its location. Paste a Google Maps link instead.')
         setLocating(true)
         navigator.geolocation.getCurrentPosition(
-            (pos) => { setMapUrl(coordsMapUrl(pos.coords.latitude, pos.coords.longitude)); setLocating(false) },
+            (pos) => { setMapUrl(coordsMapUrl(pos.coords.latitude, pos.coords.longitude, business?.name)); setLocating(false) },
             () => { setLocating(false); setError('Couldn’t get your location. Allow location access, or paste a Google Maps link instead.') },
             { enableHighAccuracy: true, timeout: 15000 },
         )

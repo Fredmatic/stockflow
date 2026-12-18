@@ -61,5 +61,6 @@ as $$
   limit 1;
 $$;
 
-revoke all on function public_shop(text) from public;
-grant execute on function public_shop(text) to anon, authenticated;
+revoke all on function public_shop (text) from public;
+
+grant execute on function public_shop (text) to anon, authenticated;
