@@ -16,6 +16,7 @@ const StockIn = lazy(() => import('./pages/StockIn'))
 const Sell = lazy(() => import('./pages/Sell'))
 const Shop = lazy(() => import('./pages/Shop'))
 const Sales = lazy(() => import('./pages/Sales'))
+const OnlineOrders = lazy(() => import('./pages/OnlineOrders'))
 const Customers = lazy(() => import('./pages/Customers'))
 const Services = lazy(() => import('./pages/Services'))
 const Lenders = lazy(() => import('./pages/Lenders'))
@@ -147,6 +148,7 @@ export default function App() {
                   <Route path="/stock-in" element={<Restricted path="/stock-in"><StockIn /></Restricted>} />
                   <Route path="/sell" element={<Restricted path="/sell"><Sell /></Restricted>} />
                   <Route path="/sales" element={<Restricted path="/sales"><Sales /></Restricted>} />
+                  <Route path="/online-orders" element={<Restricted path="/online-orders"><OnlineOrders /></Restricted>} />
                   <Route path="/customers" element={<Restricted path="/customers"><Customers /></Restricted>} />
                   <Route path="/services" element={<Restricted path="/services"><Services /></Restricted>} />
                   <Route path="/lenders" element={<Restricted path="/lenders"><Lenders /></Restricted>} />

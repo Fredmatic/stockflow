@@ -5,6 +5,8 @@ import { normalizePhone, whatsappLink } from '../lib/whatsapp'
 import {
     cartKey, cartTotal, cartCount, isAvailable, isListable, priceRange,
     productAvailable, orderLink, reconcileCart, getTheme,
+    variantLabel, variantTypes, variantsOfType, productImage,
+    orderItems, orderErrorText, problemText, applyProblems,
 } from '../lib/shop'
 
 const money = (n) => `UGX ${Math.round(Number(n) || 0).toLocaleString('en-US')}`
@@ -47,8 +49,6 @@ export default function Shop() {
     const [cart, setCart] = useState(() => readCart(slug))
     const [cartOpen, setCartOpen] = useState(false)
     const [openProduct, setOpenProduct] = useState(null)
-    const [customerName, setCustomerName] = useState('')
-    const [note, setNote] = useState('')
 
     useEffect(() => {
         let alive = true
@@ -104,9 +104,11 @@ export default function Shop() {
             return [...prev, {
                 key,
                 name: product.name,
-                variantName: variant?.name || null,
+                productId: product.id,
+                variantId: variant?.id || null,
+                variantName: variant ? variantLabel(variant) : null,
                 price: Number(variant ? variant.price : product.price),
-                image: product.image_url || null,
+                image: variant?.image_url || productImage(product),
                 qty: 1,
             }]
         })
@@ -250,11 +252,9 @@ export default function Shop() {
             {cartOpen && (
                 <CartSheet
                     shop={shop}
+                    slug={slug}
                     cart={cart}
-                    customerName={customerName}
-                    setCustomerName={setCustomerName}
-                    note={note}
-                    setNote={setNote}
+                    setCart={setCart}
                     changeQty={changeQty}
                     clear={() => { setCart([]); setCartOpen(false) }}
                     onClose={() => setCartOpen(false)}
@@ -278,12 +278,12 @@ function tileInfo(product) {
     return { price, available, low }
 }
 
-function Photo({ product, className = '', soldOut = false }) {
-    if (product.image_url) {
+function Photo({ name, src, className = '', soldOut = false }) {
+    if (src) {
         return (
             <img
-                src={product.image_url}
-                alt={product.name}
+                src={src}
+                alt={name}
                 loading="lazy"
                 decoding="async"
                 className={`w-full h-full object-cover ${className}`}
@@ -293,7 +293,7 @@ function Photo({ product, className = '', soldOut = false }) {
     }
     return (
         <div className={`shop-tile-empty w-full h-full flex items-center justify-center font-extrabold text-6xl select-none ${className}`} aria-hidden="true">
-            {product.name.trim().charAt(0).toUpperCase()}
+            {name.trim().charAt(0).toUpperCase()}
         </div>
     )
 }
@@ -310,7 +310,7 @@ function ProductTile({ product, onOpen, onAdd }) {
                     aria-label={`View ${product.name}`}
                     className="block w-full aspect-square rounded-[22px] overflow-hidden bg-white"
                 >
-                    <Photo product={product} soldOut={!available} />
+                    <Photo name={product.name} src={productImage(product)} soldOut={!available} />
                 </button>
                 <span
                     className={`${available ? 'shop-sticker' : 'shop-sticker-out'} absolute -bottom-3 left-3 rounded-lg px-3 py-1 text-sm font-extrabold shadow-[0_2px_0_rgba(16,21,64,.18)]`}
@@ -354,14 +354,25 @@ function useSheet(onClose) {
 function ProductSheet({ product, onAdd, onClose }) {
     useSheet(onClose)
     const { available, low } = tileInfo(product)
+    const types = variantTypes(product)
     const firstFree = (product.variants || []).find((v) => isAvailable(v.status))
+    const [type, setType] = useState(firstFree?.name || types[0] || '')
     const [variantId, setVariantId] = useState(firstFree?.id || '')
     const [added, setAdded] = useState(false)
 
+    const models = product.has_variants ? variantsOfType(product, type) : []
+    const hasModels = models.some((v) => v.sub_name)
     const variant = product.has_variants ? (product.variants || []).find((v) => v.id === variantId) : null
     const price = product.has_variants ? (variant ? money(variant.price) : tileInfo(product).price) : money(product.price)
     const selectedOk = product.has_variants ? !!variant && isAvailable(variant.status) : available
     const selectedLow = product.has_variants ? variant?.status === 'low_stock' : low
+    const photo = variant?.image_url || productImage(product)
+
+    function pickType(t) {
+        setType(t)
+        const ofType = variantsOfType(product, t)
+        setVariantId((ofType.find((v) => isAvailable(v.status)) || ofType[0])?.id || '')
+    }
 
     function add() {
         if (!selectedOk) return
@@ -383,7 +394,7 @@ function ProductSheet({ product, onAdd, onClose }) {
                 onClick={(e) => e.stopPropagation()}
             >
                 <div className="relative aspect-[5/4] md:aspect-auto md:min-h-[24rem] bg-white">
-                    <Photo product={product} soldOut={!available} />
+                    <Photo name={product.name} src={photo} soldOut={!available} />
                     <button onClick={onClose} aria-label="Close" className="absolute top-3 right-3 w-10 h-10 rounded-full bg-white/90 text-2xl leading-none shadow">×</button>
                 </div>
                 <div className="p-5 md:p-7 flex flex-col gap-4">
@@ -394,22 +405,59 @@ function ProductSheet({ product, onAdd, onClose }) {
 
                     <p className="text-3xl font-extrabold">{available ? price : 'Sold out'}</p>
 
-                    {product.has_variants && available && (
+                    {product.has_variants && available && types.length > 1 && (
                         <div>
-                            <p className="text-sm font-medium mb-2">Choose a type</p>
+                            <p className="text-sm font-medium mb-2">Type</p>
                             <div className="flex flex-wrap gap-2">
-                                {(product.variants || []).map((v) => (
-                                    <button
-                                        key={v.id}
-                                        aria-pressed={variantId === v.id}
-                                        disabled={!isAvailable(v.status)}
-                                        onClick={() => setVariantId(v.id)}
-                                        className="shop-variant rounded-full px-4 py-2 text-sm font-semibold"
-                                    >
-                                        {v.name}
-                                    </button>
-                                ))}
+                                {types.map((t) => {
+                                    const ok = variantsOfType(product, t).some((v) => isAvailable(v.status))
+                                    return (
+                                        <button
+                                            key={t}
+                                            aria-pressed={type === t}
+                                            disabled={!ok}
+                                            onClick={() => pickType(t)}
+                                            className="shop-variant rounded-full px-4 py-2 text-sm font-semibold"
+                                        >
+                                            {t}
+                                        </button>
+                                    )
+                                })}
                             </div>
+                        </div>
+                    )}
+
+                    {product.has_variants && available && (hasModels || (types.length <= 1 && models.length > 1)) && (
+                        <div>
+                            <p className="text-sm font-medium mb-2">{hasModels ? 'Model' : 'Choose one'}</p>
+                            {models.length > 8 ? (
+                                <select
+                                    className="w-full rounded-xl bg-[var(--bg)] px-4 py-3 text-base"
+                                    value={variantId}
+                                    onChange={(e) => setVariantId(e.target.value)}
+                                    aria-label="Model"
+                                >
+                                    {models.map((v) => (
+                                        <option key={v.id} value={v.id} disabled={!isAvailable(v.status)}>
+                                            {v.sub_name || v.name}{isAvailable(v.status) ? '' : ' (out of stock)'}
+                                        </option>
+                                    ))}
+                                </select>
+                            ) : (
+                                <div className="flex flex-wrap gap-2">
+                                    {models.map((v) => (
+                                        <button
+                                            key={v.id}
+                                            aria-pressed={variantId === v.id}
+                                            disabled={!isAvailable(v.status)}
+                                            onClick={() => setVariantId(v.id)}
+                                            className="shop-variant rounded-full px-4 py-2 text-sm font-semibold"
+                                        >
+                                            {v.sub_name || v.name}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
                         </div>
                     )}
 
@@ -428,10 +476,48 @@ function ProductSheet({ product, onAdd, onClose }) {
     )
 }
 
-function CartSheet({ shop, cart, customerName, setCustomerName, note, setNote, changeQty, clear, onClose }) {
+function CartSheet({ shop, slug, cart, setCart, changeQty, clear, onClose }) {
     useSheet(onClose)
-    const canOrder = !!normalizePhone(shop.phone, shop.country_code || undefined)
-    return (
+    const saved = readCustomer()
+    const [name, setName] = useState(saved.name || '')
+    const [phone, setPhone] = useState(saved.phone || '')
+    const [note, setNote] = useState('')
+    const [status, setStatus] = useState('idle') // idle | sending | failed | done
+    const [message, setMessage] = useState('')
+    const [problems, setProblems] = useState([])
+    const [placed, setPlaced] = useState(null) // what was ordered, kept after the cart is emptied
+    const canWhatsApp = !!normalizePhone(shop.phone, shop.country_code || undefined)
+
+    async function place() {
+        if (status === 'sending') return
+        setMessage('')
+        setProblems([])
+        if (phone.replace(/\D/g, '').length < 9) return setMessage(orderErrorText({ error: 'phone' }))
+        setStatus('sending')
+        const { data, error } = await supabase.rpc('place_online_order', {
+            p_slug: String(slug || '').toLowerCase(),
+            p_name: name,
+            p_phone: phone,
+            p_note: note,
+            p_items: orderItems(cart),
+        })
+        if (error || !data) {
+            setStatus('failed')
+            return setMessage(orderErrorText(null))
+        }
+        if (data.ok) {
+            writeCustomer({ name, phone })
+            setPlaced({ ref: data.ref, lines: cart, name, phone, note })
+            setStatus('done')
+            setCart([])
+            return
+        }
+        setStatus('idle')
+        setMessage(orderErrorText(data))
+        if (data.problems) setProblems(data.problems)
+    }
+
+    const shell = (children) => (
         <div
             role="dialog"
             aria-modal="true"
@@ -440,59 +526,104 @@ function CartSheet({ shop, cart, customerName, setCustomerName, note, setNote, c
             onClick={onClose}
         >
             <div className="shop-sheet-in bg-white w-full md:max-w-md rounded-t-[28px] md:rounded-[28px] p-5 max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-                <div className="flex items-center justify-between mb-2">
-                    <h2 className="text-2xl font-extrabold tracking-tight">Your order</h2>
-                    <button onClick={onClose} aria-label="Close" className="w-10 h-10 rounded-full bg-[var(--bg)] text-2xl leading-none">×</button>
-                </div>
-
-                <div className="divide-y divide-[#E6E8F2]">
-                    {cart.map((l) => (
-                        <div key={l.key} className="py-3 flex items-center gap-3">
-                            <div className="w-14 h-14 rounded-xl overflow-hidden bg-[var(--bg)] shrink-0">
-                                {l.image
-                                    ? <img src={l.image} alt="" className="w-full h-full object-cover" />
-                                    : <div className="shop-tile-empty w-full h-full flex items-center justify-center font-extrabold text-xl">{l.name.trim().charAt(0).toUpperCase()}</div>}
-                            </div>
-                            <div className="min-w-0 flex-1">
-                                <div className="font-bold leading-snug">{l.name}</div>
-                                {l.variantName && <div className="text-sm text-[var(--muted)]">{l.variantName}</div>}
-                                <div className="text-sm text-[var(--muted)]">{money(l.price)} each</div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                                <button onClick={() => changeQty(l.key, -1)} className="w-9 h-9 rounded-full bg-[var(--bg)] text-xl leading-none" aria-label={`Less ${l.name}`}>−</button>
-                                <span className="w-5 text-center font-bold">{l.qty}</span>
-                                <button onClick={() => changeQty(l.key, 1)} className="w-9 h-9 rounded-full bg-[var(--bg)] text-xl leading-none" aria-label={`More ${l.name}`}>+</button>
-                            </div>
-                        </div>
-                    ))}
-                </div>
-
-                <div className="flex items-center justify-between py-4 border-t-2 border-[var(--ink)] mt-1">
-                    <span className="text-lg font-bold">Total</span>
-                    <span className="text-2xl font-extrabold">{money(cartTotal(cart))}</span>
-                </div>
-
-                <div className="space-y-2">
-                    <input className="w-full rounded-xl bg-[var(--bg)] px-4 py-3 text-base" placeholder="Your name (optional)" maxLength={60} value={customerName} onChange={(e) => setCustomerName(e.target.value)} />
-                    <input className="w-full rounded-xl bg-[var(--bg)] px-4 py-3 text-base" placeholder="Note, e.g. colour or delivery (optional)" maxLength={160} value={note} onChange={(e) => setNote(e.target.value)} />
-                </div>
-
-                {canOrder ? (
-                    <a
-                        href={orderLink({ shop, lines: cart, customerName, note })}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-4 w-full inline-flex justify-center items-center rounded-full bg-[#128C7E] text-white font-bold py-4"
-                    >
-                        Send order on WhatsApp
-                    </a>
-                ) : (
-                    <p className="text-sm text-[#B42318] mt-4">This shop hasn’t added a WhatsApp number yet, so orders can’t be sent from here.</p>
-                )}
-                <p className="text-sm text-[var(--muted)] mt-3 text-center">The shop will confirm availability, then arrange payment and pickup or delivery with you.</p>
-                <button onClick={clear} className="text-sm text-[var(--muted)] underline mt-3 block mx-auto">Clear order</button>
+                {children}
             </div>
         </div>
+    )
+
+    if (status === 'done' && placed) {
+        return shell(
+            <div className="text-center py-4">
+                <div className="shop-btn w-16 h-16 rounded-full mx-auto flex items-center justify-center text-3xl font-bold">✓</div>
+                <h2 className="text-2xl font-extrabold tracking-tight mt-4">Order received</h2>
+                <p className="mt-2">Your order number is <strong>{placed.ref}</strong>.</p>
+                <p className="text-[var(--muted)] mt-1">The shop will contact you on {placed.phone} to confirm.</p>
+                {canWhatsApp && (
+                    <a
+                        href={orderLink({ shop, lines: placed.lines, customerName: placed.name, note: placed.note, ref: placed.ref })}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-5 w-full inline-flex justify-center items-center rounded-full bg-[#128C7E] text-white font-bold py-4"
+                    >
+                        Also send it on WhatsApp
+                    </a>
+                )}
+                <p className="text-sm text-[var(--muted)] mt-2">Sending it on WhatsApp too helps the shop see your order sooner.</p>
+                <button onClick={onClose} className="mt-4 text-sm underline text-[var(--muted)]">Back to the shop</button>
+            </div>
+        )
+    }
+
+    return shell(
+        <>
+            <div className="flex items-center justify-between mb-2">
+                <h2 className="text-2xl font-extrabold tracking-tight">Your order</h2>
+                <button onClick={onClose} aria-label="Close" className="w-10 h-10 rounded-full bg-[var(--bg)] text-2xl leading-none">×</button>
+            </div>
+
+            <div className="divide-y divide-[#E6E8F2]">
+                {cart.map((l) => (
+                    <div key={l.key} className="py-3 flex items-center gap-3">
+                        <div className="w-14 h-14 rounded-xl overflow-hidden bg-[var(--bg)] shrink-0">
+                            {l.image
+                                ? <img src={l.image} alt="" className="w-full h-full object-cover" />
+                                : <div className="shop-tile-empty w-full h-full flex items-center justify-center font-extrabold text-xl">{l.name.trim().charAt(0).toUpperCase()}</div>}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                            <div className="font-bold leading-snug">{l.name}</div>
+                            {l.variantName && <div className="text-sm text-[var(--muted)]">{l.variantName}</div>}
+                            <div className="text-sm text-[var(--muted)]">{money(l.price)} each</div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                            <button onClick={() => changeQty(l.key, -1)} className="w-9 h-9 rounded-full bg-[var(--bg)] text-xl leading-none" aria-label={`Less ${l.name}`}>−</button>
+                            <span className="w-5 text-center font-bold">{l.qty}</span>
+                            <button onClick={() => changeQty(l.key, 1)} className="w-9 h-9 rounded-full bg-[var(--bg)] text-xl leading-none" aria-label={`More ${l.name}`}>+</button>
+                        </div>
+                    </div>
+                ))}
+            </div>
+
+            <div className="flex items-center justify-between py-4 border-t-2 border-[var(--ink)] mt-1">
+                <span className="text-lg font-bold">Total</span>
+                <span className="text-2xl font-extrabold">{money(cartTotal(cart))}</span>
+            </div>
+
+            <div className="space-y-2">
+                <input className="w-full rounded-xl bg-[var(--bg)] px-4 py-3 text-base" placeholder="Your name" aria-label="Your name" maxLength={60} value={name} onChange={(e) => setName(e.target.value)} />
+                <input className="w-full rounded-xl bg-[var(--bg)] px-4 py-3 text-base" placeholder="Phone number (WhatsApp)" aria-label="Phone number" inputMode="tel" autoComplete="tel" maxLength={20} value={phone} onChange={(e) => setPhone(e.target.value)} />
+                <input className="w-full rounded-xl bg-[var(--bg)] px-4 py-3 text-base" placeholder="Note, e.g. colour or delivery (optional)" aria-label="Note" maxLength={160} value={note} onChange={(e) => setNote(e.target.value)} />
+            </div>
+
+            {message && <p className="text-sm text-[#B42318] mt-3" role="alert">{message}</p>}
+            {problems.length > 0 && (
+                <div className="mt-2 text-sm bg-[#FFF4E5] rounded-xl p-3">
+                    <ul className="space-y-1">{problems.map((p, i) => <li key={i}>{problemText(p)}</li>)}</ul>
+                    <button
+                        onClick={() => { setCart((prev) => applyProblems(prev, problems)); setProblems([]); setMessage('') }}
+                        className="mt-2 font-bold underline"
+                    >
+                        Update my order
+                    </button>
+                </div>
+            )}
+
+            <button onClick={place} disabled={status === 'sending' || cart.length === 0} className="shop-btn mt-4 w-full rounded-full py-4 text-base font-bold">
+                {status === 'sending' ? 'Sending…' : 'Place order'}
+            </button>
+
+            {status === 'failed' && canWhatsApp && (
+                <a
+                    href={orderLink({ shop, lines: cart, customerName: name, note })}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-3 w-full inline-flex justify-center items-center rounded-full bg-[#128C7E] text-white font-bold py-3"
+                >
+                    Send order on WhatsApp instead
+                </a>
+            )}
+            <p className="text-sm text-[var(--muted)] mt-3 text-center">You pay the shop directly. They confirm availability and arrange pickup or delivery with you.</p>
+            <button onClick={clear} className="text-sm text-[var(--muted)] underline mt-3 block mx-auto">Clear order</button>
+        </>
     )
 }
 
@@ -506,4 +637,12 @@ function readCart(slug) {
 }
 function writeCart(slug, cart) {
     try { localStorage.setItem(`shopcart:${slug}`, JSON.stringify(cart)) } catch { /* private mode etc. */ }
+}
+
+// Name and phone are remembered on the customer's phone so a repeat order is quick.
+function readCustomer() {
+    try { return JSON.parse(localStorage.getItem('shopcustomer') || '{}') || {} } catch { return {} }
+}
+function writeCustomer(c) {
+    try { localStorage.setItem('shopcustomer', JSON.stringify(c)) } catch { /* private mode etc. */ }
 }

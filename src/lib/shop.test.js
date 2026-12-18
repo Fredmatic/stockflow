@@ -67,3 +67,43 @@ describe('shop themes', () => {
     expect(SHOP_THEMES.length).toBe(6)
   })
 })
+
+import { variantLabel, variantTypes, variantsOfType, productImage, orderItems, orderErrorText, problemText, applyProblems } from './shop'
+describe('types, models and orders', () => {
+  const product = {
+    image_url: null, variants: [
+      { id: 'a', name: 'Ceramic', sub_name: 'Samsung A15', image_url: 'https://i/a.jpg' },
+      { id: 'b', name: 'Ceramic', sub_name: 'iPhone 14', image_url: null },
+      { id: 'c', name: 'Full Glue', sub_name: null, image_url: null },
+    ]
+  }
+  it('labels and groups variants', () => {
+    expect(variantLabel(product.variants[0])).toBe('Ceramic – Samsung A15')
+    expect(variantLabel(product.variants[2])).toBe('Full Glue')
+    expect(variantTypes(product)).toEqual(['Ceramic', 'Full Glue'])
+    expect(variantsOfType(product, 'Ceramic').map((v) => v.id)).toEqual(['a', 'b'])
+  })
+  it('falls back to a type photo when the product has none', () => {
+    expect(productImage(product)).toBe('https://i/a.jpg')
+    expect(productImage({ image_url: 'own.jpg', variants: product.variants })).toBe('own.jpg')
+    expect(productImage({ variants: [] })).toBe(null)
+  })
+  it('sends only ids and quantities to the server', () => {
+    expect(orderItems([{ key: 'p1', qty: 2 }, { key: 'p2:v9', qty: 1 }])).toEqual([
+      { product_id: 'p1', variant_id: null, qty: 2 },
+      { product_id: 'p2', variant_id: 'v9', qty: 1 },
+    ])
+  })
+  it('explains errors and fixes the cart', () => {
+    expect(orderErrorText({ error: 'phone' })).toContain('phone number')
+    expect(orderErrorText({})).toContain('internet')
+    expect(problemText({ name: 'Case', reason: 'stock', available: 3 })).toBe('Case: only 3 left.')
+    expect(problemText({ name: 'Guard', variant_label: 'Ceramic', reason: 'stock', available: 0 })).toBe('Guard (Ceramic) is sold out.')
+    const cart = [{ key: 'p1', qty: 9 }, { key: 'p2:v1', qty: 1 }, { key: 'p3', qty: 2 }]
+    const out = applyProblems(cart, [
+      { product_id: 'p1', variant_id: null, reason: 'stock', available: 3 },
+      { product_id: 'p2', variant_id: 'v1', reason: 'unavailable' },
+    ])
+    expect(out).toEqual([{ key: 'p1', qty: 3 }, { key: 'p3', qty: 2 }])
+  })
+})

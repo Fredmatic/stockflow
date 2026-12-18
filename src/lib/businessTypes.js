@@ -622,6 +622,7 @@ const BASE_NAV = [
   { to: '/sell', icon: '↑', label: (p) => p.vocab.sell },
   { to: '/services', icon: '✂', label: (_p, b) => getServicesProfile(b).nav, needs: servicesEnabled },
   { to: '/sales', icon: '◫', label: (p) => p.vocab.sales },
+  { to: '/online-orders', icon: '🛍', label: () => 'Online orders', needs: (b) => !!b?.shop_enabled },
   { to: '/customers', icon: '⊙', label: (p) => p.vocab.customers },
   { to: '/stock-count', icon: '☑', label: () => 'Stock Count', needs: stockCountEnabled },
   { to: '/lenders', icon: '◐', label: () => 'People I Owe' },

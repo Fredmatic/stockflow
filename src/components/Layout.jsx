@@ -73,6 +73,35 @@ export default function Layout() {
     const [overdueCount, setOverdueCount] = useState(0)
     const [overdueLenderCount, setOverdueLenderCount] = useState(0)
     const [pendingSales, setPendingSales] = useState(0)
+    const [newOrders, setNewOrders] = useState(0)
+    // New online orders waiting — only counted while the online shop is on and this person can open the page.
+    const canSeeOrders = !!business?.shop_enabled && canAccess('/online-orders', activeStaff)
+    const orderBadge = canSeeOrders ? newOrders : 0
+    const badgeFor = (to) => (to === '/online-orders' ? orderBadge : 0)
+    const badgeClass = 'ml-auto min-w-5 h-5 px-1.5 rounded-full bg-brick text-white text-xs font-semibold flex items-center justify-center'
+
+    useEffect(() => {
+        if (!canSeeOrders || !business) return
+        let alive = true
+        const check = () => {
+            supabase
+                .from('online_orders')
+                .select('id', { count: 'exact', head: true })
+                .eq('business_id', business.id)
+                .eq('status', 'new')
+                .then(({ count }) => { if (alive) setNewOrders(count || 0) })
+        }
+        check()
+        const interval = setInterval(check, 60000)
+        window.addEventListener('focus', check)
+        window.addEventListener('online-orders-changed', check)
+        return () => {
+            alive = false
+            clearInterval(interval)
+            window.removeEventListener('focus', check)
+            window.removeEventListener('online-orders-changed', check)
+        }
+    }, [canSeeOrders, business])
 
     useEffect(() => {
         setPendingSales(queueCount())
@@ -143,6 +172,7 @@ export default function Layout() {
                         >
                             <span className="font-mono">{item.icon}</span>
                             {item.label}
+                            {badgeFor(item.to) > 0 && <span className={badgeClass}>{badgeFor(item.to)}</span>}
                         </NavLink>
                     ))}
                 </nav>
@@ -208,6 +238,13 @@ export default function Layout() {
 
                 <main className="flex-1 p-4 md:p-8 pb-20 md:pb-8">
                     <TrialBanner business={business} />
+                    {orderBadge > 0 && (
+                        <div className="mb-4 flex items-center gap-2 bg-brand-light border border-brand/30 text-brand-dark rounded-md px-4 py-2 text-sm font-medium">
+                            <span>🛍</span>
+                            <span>{orderBadge} new online order{orderBadge !== 1 ? 's' : ''} waiting</span>
+                            <NavLink to="/online-orders" className="ml-auto underline text-xs">View</NavLink>
+                        </div>
+                    )}
                     {pendingSales > 0 && (
                         <div className="mb-4 flex items-center gap-2 bg-amber-500/10 border border-amber-500/30 text-amber-700 rounded-md px-4 py-2 text-sm font-medium">
                             <span>📴</span>
@@ -256,7 +293,7 @@ export default function Layout() {
                             className={`flex-1 flex flex-col items-center py-2 text-xs ${isOnOverflowRoute ? 'text-brand-dark' : 'text-muted'
                                 }`}
                         >
-                            <span className="font-mono text-base">⋯</span>
+                            <span className="font-mono text-base relative">⋯{overflowNavItems.some((i) => badgeFor(i.to) > 0) && <span className="absolute -top-1 -right-2 w-2 h-2 rounded-full bg-brick" />}</span>
                             More
                         </button>
                     )}
@@ -282,6 +319,7 @@ export default function Layout() {
                                 >
                                     <span className="font-mono w-5 text-center">{item.icon}</span>
                                     {item.label}
+                                    {badgeFor(item.to) > 0 && <span className={badgeClass}>{badgeFor(item.to)}</span>}
                                 </NavLink>
                             ))}
                         </div>

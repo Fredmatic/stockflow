@@ -224,6 +224,16 @@ async function uploadProductImage(businessId, productId, file) {
   return data.publicUrl + '?t=' + Date.now() // cache-bust so updated photos show immediately
 }
 
+async function uploadVariantImage(businessId, variantId, file) {
+  const path = `${businessId}/variants/${variantId}.jpg`
+  const { error: uploadError } = await supabase.storage
+    .from('product-images')
+    .upload(path, file, { upsert: true, cacheControl: '3600', contentType: 'image/jpeg' })
+  if (uploadError) throw uploadError
+  const { data } = supabase.storage.from('product-images').getPublicUrl(path)
+  return data.publicUrl + '?t=' + Date.now()
+}
+
 function ProductForm({ business, product, onClose, onSaved }) {
   const { activeStaff, setBusiness } = useAuth()
   const profile = getProfile(business)
@@ -437,9 +447,13 @@ function ProductForm({ business, product, onClose, onSaved }) {
         if (hasVariants) {
           // Save edits to existing variants.
           for (const v of variants) {
+            let image // undefined = leave the photo alone
+            if (v._file) image = await uploadVariantImage(business.id, v.id, v._file)
+            else if (v._remove) image = null
             const { error: vErr } = await supabase
               .from('product_variants')
               .update({
+                ...(image !== undefined ? { image_url: image } : {}),
                 name: v.name,
                 sub_name: v.sub_name?.trim() || null,
                 cost_price: Number(v.cost_price) || 0,
@@ -467,6 +481,10 @@ function ProductForm({ business, product, onClose, onSaved }) {
               .select()
               .single()
             if (vErr) throw vErr
+            if (r._file) {
+              const url = await uploadVariantImage(business.id, createdVariant.id, r._file)
+              await supabase.from('product_variants').update({ image_url: url }).eq('id', createdVariant.id)
+            }
             if (Number(r.starting_quantity) > 0) {
               await recordStartingStock({
                 productId: product.id,
@@ -503,6 +521,10 @@ function ProductForm({ business, product, onClose, onSaved }) {
               .select()
               .single()
             if (vErr) throw vErr
+            if (r._file) {
+              const url = await uploadVariantImage(business.id, createdVariant.id, r._file)
+              await supabase.from('product_variants').update({ image_url: url }).eq('id', createdVariant.id)
+            }
             if (Number(r.starting_quantity) > 0) {
               await recordStartingStock({
                 productId: data.id,
@@ -755,6 +777,11 @@ function ProductForm({ business, product, onClose, onSaved }) {
                         onChange={(e) => setExistingVariantField(v.id, 'sub_name', e.target.value)}
                       />
                     )}
+                    <VariantPhoto
+                      preview={v._remove ? null : (v._preview || v.image_url)}
+                      onPick={(file) => setVariants((rows) => rows.map((x) => (x.id === v.id ? { ...x, _file: file, _remove: false, _preview: URL.createObjectURL(file) } : x)))}
+                      onRemove={() => setVariants((rows) => rows.map((x) => (x.id === v.id ? { ...x, _file: null, _preview: null, _remove: true } : x)))}
+                    />
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         type="number" min="0"
@@ -801,6 +828,11 @@ function ProductForm({ business, product, onClose, onSaved }) {
                       onChange={(e) => setNewVariantField(r.key, 'sub_name', e.target.value)}
                     />
                   )}
+                  <VariantPhoto
+                    preview={r._preview || null}
+                    onPick={(file) => setNewVariantRows((rows) => rows.map((x) => (x.key === r.key ? { ...x, _file: file, _preview: URL.createObjectURL(file) } : x)))}
+                    onRemove={() => setNewVariantRows((rows) => rows.map((x) => (x.key === r.key ? { ...x, _file: null, _preview: null } : x)))}
+                  />
                   <div className="grid grid-cols-3 gap-2">
                     <input
                       type="number" min="0"
@@ -987,6 +1019,45 @@ function ImagePicker({ preview, onPick, onRemove }) {
           <input type="file" accept="image/*" className="hidden" onChange={handleFile} disabled={processing} />
         </label>
       </div>
+    </div>
+  )
+}
+
+// A small photo box for one type/model. Optional — the product's own photo is used when a type has none.
+function VariantPhoto({ preview, onPick, onRemove }) {
+  const [processing, setProcessing] = useState(false)
+  async function handleFile(e) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (file.size > 20 * 1024 * 1024) {
+      alert('Photo is too large — please pick one under 20MB.')
+      e.target.value = ''
+      return
+    }
+    setProcessing(true)
+    try {
+      onPick(await resizeImage(file))
+    } catch {
+      alert('Could not process that photo, please try another.')
+    } finally {
+      setProcessing(false)
+      e.target.value = ''
+    }
+  }
+  return (
+    <div className="flex items-center gap-3">
+      <div className="w-12 h-12 rounded-md border border-dashed border-line overflow-hidden flex items-center justify-center text-muted shrink-0 bg-paper">
+        {preview
+          ? <img src={preview} alt="Type photo" className="w-full h-full object-cover" />
+          : <span className="text-[10px]">{processing ? '…' : 'Photo'}</span>}
+      </div>
+      <label className={`btn-secondary text-xs px-3 py-1.5 ${processing ? 'opacity-50 pointer-events-none' : 'cursor-pointer'}`}>
+        {preview ? 'Change photo' : 'Add photo (optional)'}
+        <input type="file" accept="image/*" className="hidden" onChange={handleFile} disabled={processing} />
+      </label>
+      {preview && (
+        <button type="button" onClick={onRemove} disabled={processing} className="text-xs text-brick">Remove photo</button>
+      )}
     </div>
   )
 }

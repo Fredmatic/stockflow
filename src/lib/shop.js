@@ -58,7 +58,7 @@ export function productAvailable(product) {
 }
 
 /** The WhatsApp message the customer sends to the shop. */
-export function buildOrderMessage({ shopName, lines, customerName, note }) {
+export function buildOrderMessage({ shopName, lines, customerName, note, ref }) {
   const L = []
   L.push(`Hello ${shopName}, I would like to order:`)
   L.push('')
@@ -69,13 +69,14 @@ export function buildOrderMessage({ shopName, lines, customerName, note }) {
   L.push(`*Total: ${money(cartTotal(lines))}*`)
   if (customerName?.trim()) L.push(`Name: ${customerName.trim()}`)
   if (note?.trim()) L.push(`Note: ${note.trim()}`)
+  if (ref) L.push(`Order reference: ${ref}`)
   L.push('')
   L.push('Please confirm it is available. Thank you!')
   return L.join('\n')
 }
 
-export function orderLink({ shop, lines, customerName, note }) {
-  const text = buildOrderMessage({ shopName: shop.name, lines, customerName, note })
+export function orderLink({ shop, lines, customerName, note, ref }) {
+  const text = buildOrderMessage({ shopName: shop.name, lines, customerName, note, ref })
   return whatsappLink(shop.phone, text, shop.country_code || undefined)
 }
 
@@ -101,3 +102,61 @@ export const SHOP_THEMES = [
   { key: 'plum', label: 'Plum', accent: '#6B2FD6', on: '#FFFFFF' },
 ]
 export const getTheme = (key) => SHOP_THEMES.find((t) => t.key === key) || SHOP_THEMES[0]
+
+// ── Types & models (variants) ─────────────────────────────────────────────
+/** "Ceramic – Samsung A15" (type, and the phone model when there is one). */
+export const variantLabel = (v) => (v.sub_name ? `${v.name} – ${v.sub_name}` : v.name)
+
+/** The distinct type names of a product, in the order they first appear. */
+export function variantTypes(product) {
+  return [...new Set((product.variants || []).map((v) => v.name))]
+}
+
+/** All models/variants of one type. */
+export const variantsOfType = (product, type) => (product.variants || []).filter((v) => v.name === type)
+
+/** Best photo for a product: its own, else the first type that has one. */
+export function productImage(product) {
+  return product.image_url || (product.variants || []).find((v) => v.image_url)?.image_url || null
+}
+
+// ── Placing an order ──────────────────────────────────────────────────────
+/** What we send to the database: ids and quantities only. Prices are decided server-side. */
+export function orderItems(lines) {
+  return (lines || []).map((l) => {
+    const [productId, variantId] = String(l.key).split(':')
+    return { product_id: l.productId || productId, variant_id: l.variantId || variantId || null, qty: l.qty }
+  })
+}
+
+/** Plain-language message for a failed order (res = what place_online_order returned). */
+export function orderErrorText(res) {
+  switch (res?.error) {
+    case 'phone': return 'Please enter a phone number the shop can reach you on, for example 0701234567.'
+    case 'too_many': return 'You have placed several orders in the last hour. Please wait a little, or contact the shop on WhatsApp.'
+    case 'busy': return 'The shop is receiving a lot of orders right now. Please try again in a few minutes, or send your order on WhatsApp.'
+    case 'shop_closed': return 'This shop is not taking online orders right now.'
+    case 'items': return 'Something is wrong with your order. Please remove the items and add them again.'
+    case 'stock': return 'Some items changed since you added them.'
+    default: return 'We couldn’t place your order. Check your internet connection and try again, or send it on WhatsApp.'
+  }
+}
+
+/** Line of text for one stock problem, e.g. "Phone Case: only 3 left". */
+export function problemText(p) {
+  const name = `${p.name || 'This item'}${p.variant_label ? ` (${p.variant_label})` : ''}`
+  if (p.reason === 'unavailable') return `${name} is no longer available.`
+  return p.available > 0 ? `${name}: only ${p.available} left.` : `${name} is sold out.`
+}
+
+/** Cart after fixing the problems: lower quantities to what is left, remove what is gone. */
+export function applyProblems(cart, problems) {
+  const fix = new Map((problems || []).map((p) => [p.variant_id ? `${p.product_id}:${p.variant_id}` : p.product_id, p]))
+  return (cart || [])
+    .map((l) => {
+      const p = fix.get(l.key)
+      if (!p) return l
+      return { ...l, qty: p.reason === 'stock' ? Math.min(l.qty, p.available || 0) : 0 }
+    })
+    .filter((l) => l.qty > 0)
+}

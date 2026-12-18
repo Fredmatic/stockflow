@@ -11,6 +11,7 @@ export const ROUTE_ACCESS = {
   '/stock-in': ['owner', 'staff'],
   '/sell': ['owner', 'staff', 'cashier'],
   '/sales': ['owner', 'staff'],
+  '/online-orders': ['owner', 'staff'],
   '/customers': ['owner', 'staff'],
   '/services': ['owner', 'staff', 'cashier'],
   '/lenders': ['owner'],

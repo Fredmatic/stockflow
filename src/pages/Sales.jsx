@@ -75,9 +75,12 @@ function itemName(item) {
 export default function Sales() {
   const { business, activeStaff, setBusiness } = useAuth()
   const profile = getProfile(business)
-  const metaLabels = Object.fromEntries(
-    profile.sale.fields.map((f) => [f.key, f.label.replace(/ \(optional\)$/, '')])
-  )
+  const metaLabels = {
+    ...Object.fromEntries(profile.sale.fields.map((f) => [f.key, f.label.replace(/ \(optional\)$/, '')])),
+    online_order: 'Online order',
+    customer_name: 'Customer',
+    customer_phone: 'Phone',
+  }
   const [range, setRange] = useState('today')
   const [sales, setSales] = useState([])
   const [expensesTotal, setExpensesTotal] = useState(0)
