@@ -403,6 +403,11 @@ function ProductForm({ business, product, onClose, onSaved }) {
       }
     }
 
+    const missingPrice = hasVariants
+      ? [...(isEditing ? variants.filter((v) => !v._remove) : []), ...newVariantRows.filter((r) => r.name.trim())].some((v) => !(Number(v.selling_price) > 0))
+      : !(Number(form.selling_price) > 0)
+    if (missingPrice && !confirm('No selling price is set. A sale at UGX 0 counts as a loss, and the item stays hidden from your online shop.\n\nSave without a selling price?')) return
+
     setBusy(true)
     // Start from what the item already had so nothing is silently lost.
     const attributes = { ...(product?.attributes || {}) }

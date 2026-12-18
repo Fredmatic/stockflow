@@ -46,6 +46,13 @@ export function priceRange(product) {
   return { min: Math.min(...prices), max: Math.max(...prices) }
 }
 
+/** Items with no selling price can't be sold online (they'd go for UGX 0), so the shop hides them. */
+export function pricedOnly(products) {
+  return (products || [])
+    .map((p) => (p.has_variants ? { ...p, variants: (p.variants || []).filter((v) => Number(v.price) > 0) } : p))
+    .filter((p) => (p.has_variants ? p.variants.length > 0 : Number(p.price) > 0))
+}
+
 /** Does the product have anything to buy at all? (variant products with no variants are hidden) */
 export function isListable(product) {
   return !product.has_variants || (product.variants || []).length > 0
@@ -146,6 +153,7 @@ export function orderErrorText(res) {
 export function problemText(p) {
   const name = `${p.name || 'This item'}${p.variant_label ? ` (${p.variant_label})` : ''}`
   if (p.reason === 'unavailable') return `${name} is no longer available.`
+  if (p.reason === 'no_price') return `${name} has no price yet. Please ask the shop.`
   return p.available > 0 ? `${name}: only ${p.available} left.` : `${name} is sold out.`
 }
 

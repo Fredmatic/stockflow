@@ -29,3 +29,31 @@ describe('online order helpers', () => {
     expect(msg).toContain('UGX 65,000')
   })
 })
+
+import { priceIssue, orderTotal } from './onlineOrders'
+import { pricedOnly, problemText } from './shop'
+
+describe('selling price safety', () => {
+  it('flags lines with no price or a price below cost', () => {
+    expect(priceIssue({ unit_price: 0, quantity: 1 }, 5000)).toEqual({ kind: 'none' })
+    expect(priceIssue({ unit_price: 3000, quantity: 2 }, 5000)).toEqual({ kind: 'below_cost', loss: 4000 })
+    expect(priceIssue({ unit_price: 8000, quantity: 2 }, 5000)).toBeNull()
+    expect(priceIssue({ unit_price: 8000, quantity: 2 }, 0)).toBeNull()
+  })
+  it('adds up an order after fixing a price', () => {
+    expect(orderTotal([{ quantity: 2, unit_price: 25000 }, { quantity: 1, unit_price: 15000 }])).toBe(65000)
+  })
+  it('hides unpriced products and variants from the shop', () => {
+    const out = pricedOnly([
+      { id: 'a', has_variants: false, price: 0 },
+      { id: 'b', has_variants: false, price: 1000 },
+      { id: 'c', has_variants: true, variants: [{ id: 'v1', price: 0 }, { id: 'v2', price: 500 }] },
+      { id: 'd', has_variants: true, variants: [{ id: 'v3', price: 0 }] },
+    ])
+    expect(out.map((p) => p.id)).toEqual(['b', 'c'])
+    expect(out[1].variants.map((v) => v.id)).toEqual(['v2'])
+  })
+  it('explains a no-price problem', () => {
+    expect(problemText({ name: 'Cap', reason: 'no_price' })).toContain('no price')
+  })
+})

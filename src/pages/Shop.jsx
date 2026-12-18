@@ -7,7 +7,7 @@ import {
     productAvailable, orderLink, reconcileCart, getTheme,
     variantLabel, variantTypes, variantsOfType, productImage,
     orderItems, orderErrorText, problemText, applyProblems,
-    directionsLink, shopManifest, installPlatform,
+    directionsLink, shopManifest, installPlatform, pricedOnly,
 } from '../lib/shop'
 
 const money = (n) => `UGX ${Math.round(Number(n) || 0).toLocaleString('en-US')}`
@@ -104,7 +104,7 @@ export default function Shop() {
 
     useEffect(() => { writeCart(slug, cart) }, [slug, cart])
 
-    const products = useMemo(() => (shop?.products || []).filter(isListable), [shop])
+    const products = useMemo(() => pricedOnly(shop?.products).filter(isListable), [shop])
 
     const categories = useMemo(() => {
         const set = new Set(products.map((p) => p.category || 'Other'))

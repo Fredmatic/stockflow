@@ -78,4 +78,25 @@ describe('Online orders page', () => {
     render(<MemoryRouter><OnlineOrders /></MemoryRouter>)
     expect(await screen.findByText(/switched off/)).toBeTruthy()
   })
+
+  it('blocks selling a line with no price, and lets you set the price', async () => {
+    const o = order({ online_order_items: [{ id: 'i1', product_id: 'p1', variant_id: null, name: 'Phone Case', variant_label: null, quantity: 1, unit_price: 0 }], total: 0 })
+    setup([o])
+    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => { })
+    expect(await screen.findByText('No selling price')).toBeTruthy()
+    fireEvent.click(screen.getByText('Mark as sold'))
+    expect(alertSpy).toHaveBeenCalled()
+    expect(globalThis.__writes).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Price per item for Phone Case'), { target: { value: '25000' } })
+    fireEvent.click(screen.getByText('Save price'))
+    await waitFor(() => expect(globalThis.__writes.length).toBeGreaterThan(0))
+    expect(globalThis.__writes[0]).toMatchObject({ table: 'online_order_items' })
+    expect(globalThis.__writes[0].args[0]).toMatchObject({ unit_price: 25000 })
+  })
+
+  it('warns when an item is below its cost', async () => {
+    const o = order({ online_order_items: [{ id: 'i1', product_id: 'p1', variant_id: null, name: 'Phone Case', variant_label: null, quantity: 2, unit_price: 3000 }], total: 6000 })
+    setup([o], [{ product_id: 'p1', variant_id: null, quantity_on_hand: 9, cost_price: 5000 }])
+    expect(await screen.findByText(/Below cost: loses UGX 4,000/)).toBeTruthy()
+  })
 })

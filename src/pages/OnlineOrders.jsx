@@ -6,7 +6,7 @@ import Spinner from '../components/Spinner'
 import { isStockTracked } from '../lib/businessTypes'
 import { pushSaleToServer } from '../lib/saleWriter'
 import { whatsappLink, normalizePhone } from '../lib/whatsapp'
-import { orderRef, timeAgo, itemKey, shortageOf, replyMessage } from '../lib/onlineOrders'
+import { orderRef, timeAgo, itemKey, shortageOf, replyMessage, priceIssue, orderTotal } from '../lib/onlineOrders'
 
 const money = (n) => `UGX ${Math.round(Number(n) || 0).toLocaleString('en-US')}`
 
@@ -47,13 +47,13 @@ export default function OnlineOrders() {
     const productIds = [...new Set(list.filter((o) => o.status === 'new').flatMap((o) => (o.online_order_items || []).map((i) => i.product_id)).filter(Boolean))]
     if (productIds.length) {
       const [{ data: stockRows }, { data: prodRows }] = await Promise.all([
-        supabase.from('product_stock').select('product_id, variant_id, quantity_on_hand').eq('business_id', business.id).in('product_id', productIds),
+        supabase.from('product_stock').select('product_id, variant_id, quantity_on_hand, cost_price').eq('business_id', business.id).in('product_id', productIds),
         supabase.from('products').select('id, attributes').eq('business_id', business.id).in('id', productIds),
       ])
       const tracked = new Map((prodRows || []).map((p) => [p.id, isStockTracked(p.attributes)]))
       const map = new Map()
       for (const s of stockRows || []) {
-        map.set(s.variant_id || s.product_id, { qty: Number(s.quantity_on_hand) || 0, tracked: tracked.get(s.product_id) !== false })
+        map.set(s.variant_id || s.product_id, { qty: Number(s.quantity_on_hand) || 0, cost: Number(s.cost_price) || 0, tracked: tracked.get(s.product_id) !== false })
       }
       setStock(map)
     } else {
@@ -91,10 +91,19 @@ export default function OnlineOrders() {
     if (items.some((i) => !i.product_id)) {
       return alert('One of these products was deleted, so this order can’t be recorded automatically. Record it on the Sell page instead, then cancel this order.')
     }
+    const unpriced = items.filter((i) => priceIssue(i, 0)?.kind === 'none')
+    if (unpriced.length) {
+      return alert(`These items have no selling price, so selling them would be recorded as a loss:\n${unpriced.map((i) => `• ${i.name}${i.variant_label ? ` (${i.variant_label})` : ''}`).join('\n')}\n\nType the price you are charging on the order line first (and save the selling price on the Products page).`)
+    }
+    const loss = items.reduce((n, i) => {
+      const issue = priceIssue(i, stock.get(itemKey(i))?.cost)
+      return n + (issue?.kind === 'below_cost' ? issue.loss : 0)
+    }, 0)
     const short = items.filter((i) => shortageOf(i, stock))
     const lines = short.map((i) => `• ${i.name}${i.variant_label ? ` (${i.variant_label})` : ''}: ${stock.get(itemKey(i))?.qty ?? 0} in stock, ordered ${i.quantity}`).join('\n')
     const ok = confirm(
       `Record ${orderRef(order)} as a cash sale of ${money(order.total)}? Stock will be reduced.` +
+      (loss > 0 ? `\n\n⚠ Some items are priced below what they cost you. This sale loses ${money(loss)}.` : '') +
       (short.length ? `\n\nStock is short:\n${lines}\n\nRecord it anyway?` : '')
     )
     if (!ok) return
@@ -153,6 +162,19 @@ export default function OnlineOrders() {
       setError(`Couldn’t record ${orderRef(order)}: ${err.message}. The order is back under New.`)
     }
     setBusyId(null)
+    load()
+  }
+
+  // Fix the price of one line on a NEW order (and the order total with it).
+  async function setLinePrice(order, item, price) {
+    const value = Math.round(Number(price))
+    if (!(value > 0)) return alert('Type a price above 0.')
+    setError('')
+    const nextItems = (order.online_order_items || []).map((i) => (i.id === item.id ? { ...i, unit_price: value } : i))
+    const { error: e1 } = await supabase.from('online_order_items').update({ unit_price: value }).eq('id', item.id)
+    if (e1) return setError(e1.message)
+    const { error: e2 } = await supabase.from('online_orders').update({ total: orderTotal(nextItems) }).eq('id', order.id).eq('status', 'new')
+    if (e2) return setError(e2.message)
     load()
   }
 
@@ -219,6 +241,7 @@ export default function OnlineOrders() {
               stock={stock}
               busy={busyId === o.id}
               onSold={() => markSold(o)}
+              onSetPrice={(item, price) => setLinePrice(o, item, price)}
               onCancel={() => cancel(o)}
             />
           ))}
@@ -228,7 +251,7 @@ export default function OnlineOrders() {
   )
 }
 
-function OrderCard({ order, business, stock, busy, onSold, onCancel }) {
+function OrderCard({ order, business, stock, busy, onSold, onCancel, onSetPrice }) {
   const items = order.online_order_items || []
   const isNew = order.status === 'new'
   const phoneOk = !!normalizePhone(order.customer_phone, business.settings?.country_code || undefined)
@@ -258,6 +281,7 @@ function OrderCard({ order, business, stock, busy, onSold, onCancel }) {
         {items.map((i) => {
           const short = isNew && shortageOf(i, stock)
           const have = stock.get(itemKey(i))?.qty ?? 0
+          const issue = isNew ? priceIssue(i, stock.get(itemKey(i))?.cost) : null
           return (
             <div key={i.id} className="py-1.5 flex items-start justify-between gap-3">
               <div className="min-w-0">
@@ -267,6 +291,13 @@ function OrderCard({ order, business, stock, busy, onSold, onCancel }) {
                     {have <= 0 ? 'Out of stock now' : `Only ${have} in stock now`}
                   </span>
                 )}
+                {issue?.kind === 'none' && (
+                  <span className="ml-2 text-xs text-brick bg-brick-light rounded-full px-2 py-0.5">No selling price</span>
+                )}
+                {issue?.kind === 'below_cost' && (
+                  <span className="ml-2 text-xs text-amber bg-amber-light rounded-full px-2 py-0.5">Below cost: loses {money(issue.loss)}</span>
+                )}
+                {issue && <PriceFix item={i} onSave={(price) => onSetPrice(i, price)} />}
               </div>
               <div className="font-mono text-xs shrink-0">{money(i.quantity * i.unit_price)}</div>
             </div>
@@ -298,6 +329,24 @@ function OrderCard({ order, business, stock, busy, onSold, onCancel }) {
           </>
         )}
       </div>
+    </div>
+  )
+}
+
+// Type the price per item you are really charging, then save it on the order line.
+function PriceFix({ item, onSave }) {
+  const [value, setValue] = useState('')
+  return (
+    <div className="mt-1.5 flex items-center gap-2">
+      <input
+        type="number" min="0" inputMode="numeric"
+        aria-label={`Price per item for ${item.name}`}
+        className="input !py-1 w-28 font-mono text-sm"
+        placeholder="Price each"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+      />
+      <button type="button" onClick={() => onSave(value)} className="btn-secondary text-xs !py-1">Save price</button>
     </div>
   )
 }

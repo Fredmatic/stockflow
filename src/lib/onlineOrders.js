@@ -36,3 +36,15 @@ export function replyMessage(order, shopName) {
   const hi = order.customer_name ? `Hello ${order.customer_name}` : 'Hello'
   return `${hi}, this is ${shopName}. Thank you for your order ${orderRef(order)}: ${items} (total ${total}). It is available. When would you like to pick it up or have it delivered?`
 }
+
+/** Price problems on one order line: no price at all, or sold for less than it cost. */
+export function priceIssue(item, cost) {
+  const price = Number(item.unit_price) || 0
+  if (price <= 0) return { kind: 'none' }
+  const c = Number(cost) || 0
+  if (c > 0 && price < c) return { kind: 'below_cost', loss: (c - price) * item.quantity }
+  return null
+}
+
+/** New order total after changing the price of lines. */
+export const orderTotal = (items) => (items || []).reduce((n, i) => n + (Number(i.quantity) || 0) * (Number(i.unit_price) || 0), 0)
