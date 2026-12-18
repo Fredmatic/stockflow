@@ -7,6 +7,7 @@ import {
     productAvailable, orderLink, reconcileCart, getTheme,
     variantLabel, variantTypes, variantsOfType, productImage,
     orderItems, orderErrorText, problemText, applyProblems,
+    directionsLink, shopManifest, installPlatform,
 } from '../lib/shop'
 
 const money = (n) => `UGX ${Math.round(Number(n) || 0).toLocaleString('en-US')}`
@@ -49,6 +50,7 @@ export default function Shop() {
     const [cart, setCart] = useState(() => readCart(slug))
     const [cartOpen, setCartOpen] = useState(false)
     const [openProduct, setOpenProduct] = useState(null)
+    const install = useInstall()
 
     useEffect(() => {
         let alive = true
@@ -78,6 +80,27 @@ export default function Shop() {
         document.title = `${shop.name} — Shop`
         return () => { document.title = before }
     }, [shop?.name])
+
+    // Make "Install" put THIS shop on the home screen (own name, colour and start page),
+    // not the StockTracker staff app.
+    useEffect(() => {
+        if (!shop?.name) return
+        const link = document.querySelector('link[rel="manifest"]')
+        const theme = document.querySelector('meta[name="theme-color"]')
+        const prevHref = link?.getAttribute('href')
+        const prevColor = theme?.getAttribute('content')
+        let url
+        try {
+            url = URL.createObjectURL(new Blob([JSON.stringify(shopManifest(shop, slug, window.location.origin))], { type: 'application/manifest+json' }))
+            link?.setAttribute('href', url)
+            theme?.setAttribute('content', getTheme(shop.theme).accent)
+        } catch { /* install just stays unavailable */ }
+        return () => {
+            if (prevHref) link?.setAttribute('href', prevHref)
+            if (prevColor) theme?.setAttribute('content', prevColor)
+            if (url) URL.revokeObjectURL(url)
+        }
+    }, [shop, slug])
 
     useEffect(() => { writeCart(slug, cart) }, [slug, cart])
 
@@ -164,6 +187,9 @@ export default function Shop() {
                     {shop.tagline && <p className="mt-4 text-lg md:text-xl max-w-xl opacity-90">{shop.tagline}</p>}
                     <div className="flex flex-wrap gap-2 mt-7 text-sm font-medium">
                         {shop.location && <span className="shop-pill rounded-full px-4 py-2">📍 {shop.location}</span>}
+                        {directionsLink(shop) && (
+                            <a href={directionsLink(shop)} target="_blank" rel="noopener noreferrer" className="shop-pill-solid rounded-full px-4 py-2 font-bold">Get directions</a>
+                        )}
                         {phoneDigits && (
                             <>
                                 <a href={`tel:+${phoneDigits}`} className="shop-pill rounded-full px-4 py-2">📞 Call</a>
@@ -177,6 +203,8 @@ export default function Shop() {
                     </div>
                 </div>
             </header>
+
+            <InstallBanner shop={shop} install={install} />
 
             {/* Search + categories */}
             <div className="sticky top-0 z-20 backdrop-blur bg-[color-mix(in_srgb,var(--bg)_97%,transparent)]">
@@ -645,4 +673,74 @@ function readCustomer() {
 }
 function writeCustomer(c) {
     try { localStorage.setItem('shopcustomer', JSON.stringify(c)) } catch { /* private mode etc. */ }
+}
+
+// ── Install as an app ───────────────────────────────────────────────────────
+
+const INSTALL_DISMISSED = 'shopinstalldismissed'
+
+/** Captures the browser's install prompt (Chrome/Edge/Android) and says how to install on iPhone. */
+function useInstall() {
+    const [deferred, setDeferred] = useState(() => (typeof window !== 'undefined' && window.__shopInstallEvent) || null)
+    const [installed, setInstalled] = useState(false)
+    const [dismissed, setDismissed] = useState(() => {
+        try { return localStorage.getItem(INSTALL_DISMISSED) === '1' } catch { return false }
+    })
+    const standalone = typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true)
+    const platform = installPlatform(typeof navigator !== 'undefined' ? navigator.userAgent : '', standalone)
+
+    useEffect(() => {
+        const onPrompt = (e) => { e.preventDefault(); setDeferred(e) }
+        const onInstalled = () => { setInstalled(true); setDeferred(null) }
+        window.addEventListener('beforeinstallprompt', onPrompt)
+        window.addEventListener('appinstalled', onInstalled)
+        return () => {
+            window.removeEventListener('beforeinstallprompt', onPrompt)
+            window.removeEventListener('appinstalled', onInstalled)
+        }
+    }, [])
+
+    const dismiss = () => {
+        setDismissed(true)
+        try { localStorage.setItem(INSTALL_DISMISSED, '1') } catch { /* ignore */ }
+    }
+    async function install() {
+        if (!deferred) return
+        deferred.prompt()
+        try { await deferred.userChoice } catch { /* ignore */ }
+        window.__shopInstallEvent = null
+        setDeferred(null)
+    }
+    return { platform, canPrompt: !!deferred, installed, dismissed, dismiss, install }
+}
+
+function InstallBanner({ shop, install }) {
+    const [help, setHelp] = useState(false)
+    const { platform, canPrompt, installed, dismissed } = install
+    if (installed || dismissed || platform === 'installed') return null
+    const manual = platform === 'ios' || platform === 'ios-other'
+    if (!canPrompt && !manual) return null
+
+    return (
+        <section aria-label="Install this shop" className="max-w-5xl mx-auto px-5 mt-5">
+            <div className="rounded-2xl bg-white border border-[#D9DCEC] px-4 py-3 flex items-center gap-3">
+                <span aria-hidden="true" className="shop-btn w-10 h-10 rounded-xl shrink-0 flex items-center justify-center text-xl font-extrabold">{shop.name.trim().charAt(0).toUpperCase()}</span>
+                <div className="min-w-0 flex-1">
+                    <p className="font-bold leading-tight">Add {shop.name} to your phone</p>
+                    <p className="text-sm text-[var(--muted)] leading-snug">Open the shop in one tap, like an app.</p>
+                </div>
+                {canPrompt
+                    ? <button type="button" onClick={install.install} className="shop-btn rounded-full px-4 py-2 text-sm font-bold shrink-0">Install</button>
+                    : <button type="button" onClick={() => setHelp((h) => !h)} aria-expanded={help} className="shop-btn rounded-full px-4 py-2 text-sm font-bold shrink-0">How</button>}
+                <button type="button" onClick={install.dismiss} aria-label="Hide install suggestion" className="text-[var(--muted)] text-xl leading-none px-1 shrink-0">×</button>
+            </div>
+            {manual && help && (
+                <p className="mt-2 rounded-2xl bg-white border border-[#D9DCEC] px-4 py-3 text-sm leading-relaxed">
+                    {platform === 'ios-other'
+                        ? 'Open this page in Safari, then tap the Share button and choose “Add to Home Screen”.'
+                        : 'Tap the Share button at the bottom of Safari, scroll down, choose “Add to Home Screen”, then tap Add.'}
+                </p>
+            )}
+        </section>
+    )
 }

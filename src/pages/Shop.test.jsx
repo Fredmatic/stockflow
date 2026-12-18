@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 
 const SHOP = {
-    name: 'Fredmatic Shop', tagline: 'Phones and accessories', location: 'Bwaise Kikuubo', phone: '0740193837',
+    name: 'Fredmatic Shop', map_url: 'https://maps.app.goo.gl/abc', tagline: 'Phones and accessories', location: 'Bwaise Kikuubo', phone: '0740193837',
     products: [
         { id: 'p1', name: 'Phone Case', category: 'Cases', image_url: 'https://img.test/case.jpg', has_variants: false, price: 25000, status: 'in_stock', variants: [] },
         { id: 'p4', name: 'Power Bank', category: 'Chargers', has_variants: false, price: 60000, status: 'low_stock', variants: [] },
@@ -133,5 +133,35 @@ describe('public shop page', () => {
     it('shows a friendly page for an unknown or switched-off shop', async () => {
         open('nope')
         expect(await screen.findByText('This shop isn’t open')).toBeTruthy()
+    })
+
+    it('offers directions to the shop', async () => {
+        open('fredmatic')
+        const a = await screen.findByText('Get directions')
+        expect(a.getAttribute('href')).toBe('https://maps.app.goo.gl/abc')
+    })
+
+    it('offers install when the browser allows it, and remembers a dismissal', async () => {
+        open('fredmatic')
+        await screen.findByText('Phone Case')
+        expect(screen.queryByLabelText('Install this shop')).toBeNull()
+        const prompt = vi.fn()
+        const ev = new Event('beforeinstallprompt', { cancelable: true })
+        ev.prompt = prompt
+        ev.userChoice = Promise.resolve({ outcome: 'accepted' })
+        act(() => { window.dispatchEvent(ev) })
+        fireEvent.click(await screen.findByText('Install'))
+        expect(prompt).toHaveBeenCalled()
+        await waitFor(() => expect(screen.queryByLabelText('Install this shop')).toBeNull())
+    })
+
+    it('uses a manifest for this shop while the page is open', async () => {
+        document.head.innerHTML = '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#1F6F5C">'
+        URL.createObjectURL = vi.fn(() => 'blob:shop'); URL.revokeObjectURL = vi.fn()
+        const { unmount } = open('fredmatic')
+        await screen.findByText('Phone Case')
+        expect(document.querySelector('link[rel="manifest"]').getAttribute('href')).toBe('blob:shop')
+        unmount()
+        expect(document.querySelector('link[rel="manifest"]').getAttribute('href')).toBe('/manifest.webmanifest')
     })
 })

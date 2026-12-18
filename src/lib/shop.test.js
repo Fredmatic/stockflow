@@ -107,3 +107,45 @@ describe('types, models and orders', () => {
     expect(out).toEqual([{ key: 'p1', qty: 3 }, { key: 'p3', qty: 2 }])
   })
 })
+
+import { cleanMapUrl, directionsLink, coordsMapUrl, shopManifest, installPlatform } from './shop'
+
+describe('location', () => {
+  it('accepts only https links to known map sites', () => {
+    expect(cleanMapUrl('https://maps.app.goo.gl/abc123')).toBe('https://maps.app.goo.gl/abc123')
+    expect(cleanMapUrl('maps.app.goo.gl/abc123')).toBe('https://maps.app.goo.gl/abc123')
+    expect(cleanMapUrl('https://www.google.com/maps?q=0.3,32.5')).toContain('google.com/maps')
+    expect(cleanMapUrl('http://evil.example/maps')).toBe('')
+    expect(cleanMapUrl('https://google.com.evil.example/x')).toBe('')
+    expect(cleanMapUrl('javascript:alert(1)')).toBe('')
+    expect(cleanMapUrl('')).toBe('')
+  })
+  it('directions use the owner link, else search the address, else nothing', () => {
+    expect(directionsLink({ map_url: 'https://maps.app.goo.gl/x', location: 'Bwaise' })).toBe('https://maps.app.goo.gl/x')
+    expect(directionsLink({ name: 'Fredmatic', location: 'Bwaise Kikuubo' })).toContain('query=Fredmatic%2C%20Bwaise%20Kikuubo')
+    expect(directionsLink({ name: 'Fredmatic' })).toBe('')
+    expect(directionsLink({ map_url: 'http://bad', location: 'Bwaise' })).toContain('maps/search')
+  })
+  it('builds a link from GPS coordinates', () => {
+    expect(coordsMapUrl(0.3476, 32.5825)).toBe('https://www.google.com/maps?q=0.347600,32.582500')
+  })
+})
+
+describe('install', () => {
+  it('makes a manifest for this shop only', () => {
+    const m = shopManifest({ name: 'Fredmatic Shop', theme: 'leaf' }, 'fredmatic', 'https://x.test')
+    expect(m.start_url).toBe('https://x.test/shop/fredmatic')
+    expect(m.scope).toBe('https://x.test/shop/fredmatic')
+    expect(m.display).toBe('standalone')
+    expect(m.theme_color).toBe('#0F8A4B')
+    expect(m.short_name.length).toBeLessThanOrEqual(12)
+  })
+  it('picks the right install help', () => {
+    const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1'
+    const chromeIos = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 CriOS/120.0 Mobile/15E148 Safari/604.1'
+    expect(installPlatform(safari)).toBe('ios')
+    expect(installPlatform(chromeIos)).toBe('ios-other')
+    expect(installPlatform('Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36')).toBe('prompt')
+    expect(installPlatform(safari, true)).toBe('installed')
+  })
+})

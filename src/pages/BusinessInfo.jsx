@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import BusinessTypePicker from '../components/BusinessTypePicker'
 import { getProfile, servicesEnabled } from '../lib/businessTypes'
-import { slugify, isValidSlug, shopUrl, SLUG_HELP, SHOP_THEMES, getTheme } from '../lib/shop'
+import { slugify, isValidSlug, shopUrl, SLUG_HELP, SHOP_THEMES, getTheme, cleanMapUrl, coordsMapUrl } from '../lib/shop'
 import { whatsappLink } from '../lib/whatsapp'
 
 const SOCIAL_PLATFORMS = ['TikTok', 'Instagram', 'Facebook', 'X (Twitter)']
@@ -196,6 +196,8 @@ function ShopCard() {
     const [enabled, setEnabled] = useState(!!business?.shop_enabled)
     const [slug, setSlug] = useState(business?.shop_slug || slugify(business?.name))
     const [theme, setTheme] = useState(getTheme(business?.shop_theme).key)
+    const [mapUrl, setMapUrl] = useState(business?.shop_map_url || '')
+    const [locating, setLocating] = useState(false)
     const [saving, setSaving] = useState(false)
     const [message, setMessage] = useState('')
     const [error, setError] = useState('')
@@ -211,7 +213,9 @@ function ShopCard() {
         const clean = slugify(slug)
         if (enabled && !isValidSlug(clean)) return setError(`Shop address must be ${SLUG_HELP}.`)
         setSaving(true)
-        const updates = { shop_enabled: enabled, shop_theme: theme, shop_slug: isValidSlug(clean) ? clean : (business.shop_slug || null) }
+        const cleanMap = cleanMapUrl(mapUrl)
+        if (mapUrl.trim() && !cleanMap) return setError('That map link doesn’t look right. Paste the link from Google Maps (Share → Copy link).')
+        const updates = { shop_enabled: enabled, shop_theme: theme, shop_map_url: cleanMap || null, shop_slug: isValidSlug(clean) ? clean : (business.shop_slug || null) }
         const { error: err } = await supabase.from('businesses').update(updates).eq('id', business.id)
         setSaving(false)
         if (err) {
@@ -221,6 +225,17 @@ function ShopCard() {
         setBusiness((prev) => (prev ? { ...prev, ...updates } : prev))
         setMessage(enabled ? 'Saved — your shop is live.' : 'Saved — your shop is switched off.')
         setTimeout(() => setMessage(''), 3000)
+    }
+
+    function fillMyLocation() {
+        setError('')
+        if (!navigator.geolocation) return setError('This phone can’t share its location. Paste a Google Maps link instead.')
+        setLocating(true)
+        navigator.geolocation.getCurrentPosition(
+            (pos) => { setMapUrl(coordsMapUrl(pos.coords.latitude, pos.coords.longitude)); setLocating(false) },
+            () => { setLocating(false); setError('Couldn’t get your location. Allow location access, or paste a Google Maps link instead.') },
+            { enableHighAccuracy: true, timeout: 15000 },
+        )
     }
 
     async function copy() {
@@ -272,6 +287,16 @@ function ShopCard() {
                     ))}
                 </div>
                 <p className="text-xs text-muted mt-1">The main colour of your shop page. Add product photos on the Products page — they show on the shop automatically.</p>
+            </div>
+
+            <div>
+                <label className="text-sm font-medium block mb-1" htmlFor="shop-map-url">Shop location on the map</label>
+                <input id="shop-map-url" className="input w-full" value={mapUrl} onChange={(e) => setMapUrl(e.target.value)} placeholder="Paste a Google Maps link" inputMode="url" />
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <button type="button" onClick={fillMyLocation} disabled={locating} className="btn-secondary !py-1.5 text-sm">{locating ? 'Finding you…' : 'Use my current location'}</button>
+                    {mapUrl && <a href={cleanMapUrl(mapUrl) || undefined} target="_blank" rel="noopener noreferrer" className="text-sm text-brand-dark underline">Check on map</a>}
+                </div>
+                <p className="text-xs text-muted mt-1">Stand at your shop and tap “Use my current location”, or open Google Maps, find your shop, tap Share → Copy link and paste it here. Customers get a “Get directions” button. Without a link, they get directions from the address in Business info.</p>
             </div>
 
             {message && <p className="text-sm text-brand-dark">{message}</p>}

@@ -160,3 +160,63 @@ export function applyProblems(cart, problems) {
     })
     .filter((l) => l.qty > 0)
 }
+
+// ── Location ────────────────────────────────────────────────────────────────
+
+const MAP_HOSTS = /^(www\.)?(google\.(com|co\.[a-z]{2}|[a-z]{2})|maps\.google\.(com|co\.[a-z]{2}|[a-z]{2})|goo\.gl|maps\.app\.goo\.gl|openstreetmap\.org|waze\.com|ul\.waze\.com|what3words\.com|w3w\.co)$/i
+
+/** A map link the owner pasted, if it is a safe https link to a known map site. */
+export function cleanMapUrl(input) {
+  const raw = String(input || '').trim()
+  if (!raw) return ''
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+  try {
+    const u = new URL(withScheme)
+    if (u.protocol !== 'https:' || !MAP_HOSTS.test(u.hostname)) return ''
+    return u.toString()
+  } catch { return '' }
+}
+
+/** Where "Directions" should go: the owner's map link, else a Maps search of the address text. */
+export function directionsLink(shop) {
+  const own = cleanMapUrl(shop?.map_url)
+  if (own) return own
+  const text = [shop?.name, shop?.location].filter(Boolean).join(', ')
+  return shop?.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text)}` : ''
+}
+
+/** Map link for a GPS position, used by "Use my current location". */
+export const coordsMapUrl = (lat, lng) =>
+  `https://www.google.com/maps?q=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}`
+
+// ── Install as an app ───────────────────────────────────────────────────────
+
+/** A web-app manifest that installs THIS shop (not the StockTracker staff app). */
+export function shopManifest(shop, slug, origin) {
+  const accent = getTheme(shop?.theme).accent
+  const start = `${origin}/shop/${slug}`
+  return {
+    name: shop?.name || 'Shop',
+    short_name: String(shop?.name || 'Shop').slice(0, 12),
+    description: shop?.tagline || `Shop at ${shop?.name || 'our shop'}`,
+    id: start,
+    start_url: start,
+    scope: start,
+    display: 'standalone',
+    background_color: '#F6F7FB',
+    theme_color: accent,
+    icons: [
+      { src: `${origin}/icon-192.png`, sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: `${origin}/icon-512.png`, sizes: '512x512', type: 'image/png', purpose: 'any' },
+    ],
+  }
+}
+
+/** Which install help to show: 'ios' needs manual steps, others use the browser prompt. */
+export function installPlatform(ua = '', standalone = false) {
+  if (standalone) return 'installed'
+  const ios = /iphone|ipad|ipod/i.test(ua)
+  const safari = /safari/i.test(ua) && !/crios|fxios|edgios|opios/i.test(ua)
+  if (ios) return safari ? 'ios' : 'ios-other'
+  return 'prompt'
+}
