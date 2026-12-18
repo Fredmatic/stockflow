@@ -202,7 +202,7 @@ export const BUSINESS_TYPES = {
         { key: 'gender', label: 'For', type: 'select', options: ['Women', 'Men', 'Kids', 'Unisex'] },
         { key: 'season', label: 'Collection / season', type: 'text', placeholder: 'e.g. Christmas 2026, New arrival' },
         { key: 'material', label: 'Material', type: 'text', placeholder: 'e.g. Cotton, Leather' },
-        { key: 'source', label: 'Source', type: 'select', options: ['New stock', 'Imported', 'Second-hand (mitumba)', 'Locally made'] },
+        { key: 'source', label: 'Source', type: 'select', options: ['New stock', 'Imported', 'Second-hand (muvumba)', 'Locally made'] },
       ],
       expiry: null,
     },

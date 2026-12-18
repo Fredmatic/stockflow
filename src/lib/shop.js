@@ -191,6 +191,14 @@ export const coordsMapUrl = (lat, lng, label = '') => {
   return `https://www.google.com/maps?q=${Number(lat).toFixed(6)},${Number(lng).toFixed(6)}${name ? `(${encodeURIComponent(name)})` : ''}`
 }
 
+/** "0.351374, 32.561929" (as copied from Google Maps) → {lat, lng}, or null. */
+export function parseCoords(input) {
+  const m = String(input || '').trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)$/)
+  if (!m) return null
+  const lat = Number(m[1]), lng = Number(m[2])
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null
+}
+
 // ── Install as an app ───────────────────────────────────────────────────────
 
 /** A web-app manifest that installs THIS shop (not the StockTracker staff app). */

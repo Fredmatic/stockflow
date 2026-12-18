@@ -108,7 +108,7 @@ describe('types, models and orders', () => {
   })
 })
 
-import { cleanMapUrl, directionsLink, coordsMapUrl, shopManifest, installPlatform } from './shop'
+import { parseCoords, cleanMapUrl, directionsLink, coordsMapUrl, shopManifest, installPlatform } from './shop'
 
 describe('location', () => {
   it('accepts only https links to known map sites', () => {
@@ -148,5 +148,16 @@ describe('install', () => {
     expect(installPlatform(chromeIos)).toBe('ios-other')
     expect(installPlatform('Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile Safari/537.36')).toBe('prompt')
     expect(installPlatform(safari, true)).toBe('installed')
+  })
+})
+
+describe('pasted coordinates', () => {
+  it('reads numbers copied from Google Maps', () => {
+    expect(parseCoords('0.351374, 32.561929')).toEqual({ lat: 0.351374, lng: 32.561929 })
+    expect(parseCoords('0.351374,32.561929')).toEqual({ lat: 0.351374, lng: 32.561929 })
+    expect(parseCoords('-1.2 36.8')).toEqual({ lat: -1.2, lng: 36.8 })
+    expect(parseCoords('95, 10')).toBeNull()
+    expect(parseCoords('Bwaise')).toBeNull()
+    expect(parseCoords('')).toBeNull()
   })
 })

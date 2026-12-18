@@ -3,7 +3,7 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from '../context/AuthContext'
 import BusinessTypePicker from '../components/BusinessTypePicker'
 import { getProfile, servicesEnabled } from '../lib/businessTypes'
-import { slugify, isValidSlug, shopUrl, SLUG_HELP, SHOP_THEMES, getTheme, cleanMapUrl, coordsMapUrl } from '../lib/shop'
+import { slugify, isValidSlug, shopUrl, SLUG_HELP, SHOP_THEMES, getTheme, cleanMapUrl, coordsMapUrl, parseCoords } from '../lib/shop'
 import { whatsappLink } from '../lib/whatsapp'
 
 const SOCIAL_PLATFORMS = ['TikTok', 'Instagram', 'Facebook', 'X (Twitter)']
@@ -213,8 +213,9 @@ function ShopCard() {
         const clean = slugify(slug)
         if (enabled && !isValidSlug(clean)) return setError(`Shop address must be ${SLUG_HELP}.`)
         setSaving(true)
-        const cleanMap = cleanMapUrl(mapUrl)
-        if (mapUrl.trim() && !cleanMap) return setError('That map link doesn’t look right. Paste the link from Google Maps (Share → Copy link).')
+        const pt = parseCoords(mapUrl)
+        const cleanMap = pt ? coordsMapUrl(pt.lat, pt.lng, business?.name) : cleanMapUrl(mapUrl)
+        if (mapUrl.trim() && !cleanMap) return setError('That map link doesn’t look right. Paste the link from Google Maps (Share → Copy link), or the numbers like 0.351374, 32.561929.')
         const updates = { shop_enabled: enabled, shop_theme: theme, shop_map_url: cleanMap || null, shop_slug: isValidSlug(clean) ? clean : (business.shop_slug || null) }
         const { error: err } = await supabase.from('businesses').update(updates).eq('id', business.id)
         setSaving(false)
@@ -232,7 +233,12 @@ function ShopCard() {
         if (!navigator.geolocation) return setError('This phone can’t share its location. Paste a Google Maps link instead.')
         setLocating(true)
         navigator.geolocation.getCurrentPosition(
-            (pos) => { setMapUrl(coordsMapUrl(pos.coords.latitude, pos.coords.longitude, business?.name)); setLocating(false) },
+            (pos) => {
+                setMapUrl(coordsMapUrl(pos.coords.latitude, pos.coords.longitude, business?.name))
+                setLocating(false)
+                const m = Math.round(pos.coords.accuracy || 0)
+                if (m > 30) setError(`Your phone could only find you to about ${m} metres, so the pin may be off. Do this on a phone, outside the shop, or pick the exact spot on Google Maps and paste its numbers here.`)
+            },
             () => { setLocating(false); setError('Couldn’t get your location. Allow location access, or paste a Google Maps link instead.') },
             { enableHighAccuracy: true, timeout: 15000 },
         )
@@ -294,9 +300,9 @@ function ShopCard() {
                 <input id="shop-map-url" className="input w-full" value={mapUrl} onChange={(e) => setMapUrl(e.target.value)} placeholder="Paste a Google Maps link" inputMode="url" />
                 <div className="flex flex-wrap items-center gap-2 mt-2">
                     <button type="button" onClick={fillMyLocation} disabled={locating} className="btn-secondary !py-1.5 text-sm">{locating ? 'Finding you…' : 'Use my current location'}</button>
-                    {mapUrl && <a href={cleanMapUrl(mapUrl) || undefined} target="_blank" rel="noopener noreferrer" className="text-sm text-brand-dark underline">Check on map</a>}
+                    {mapUrl && <a href={(parseCoords(mapUrl) ? coordsMapUrl(parseCoords(mapUrl).lat, parseCoords(mapUrl).lng) : cleanMapUrl(mapUrl)) || undefined} target="_blank" rel="noopener noreferrer" className="text-sm text-brand-dark underline">Check on map</a>}
                 </div>
-                <p className="text-xs text-muted mt-1">Stand at your shop and tap “Use my current location”, or open Google Maps, find your shop, tap Share → Copy link and paste it here. Customers get a “Get directions” button. Without a link, they get directions from the address in Business info.</p>
+                <p className="text-xs text-muted mt-1">Most exact: in Google Maps, press and hold on your shop’s doorway, then copy the numbers shown (like 0.351374, 32.561929) and paste them here. Or tap “Use my current location” on a phone while standing at the shop, or paste a Google Maps link. Customers get a “Get directions” button. Without a link, they get directions from the address in Business info.</p>
             </div>
 
             {message && <p className="text-sm text-brand-dark">{message}</p>}
